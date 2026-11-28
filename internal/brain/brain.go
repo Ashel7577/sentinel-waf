@@ -48,6 +48,7 @@ const (
 	BlockTTL    = 3_600_000 // ms, default action lifetime
 	QuietClose  = 45_000    // ms without hostile traffic before an incident is contained
 	MinStuffing = 10        // failed logins before stuffing is scored
+	MinStuffSrc = 3         // and from at least this many sources
 )
 
 // Event is one sensor verdict.
@@ -330,7 +331,8 @@ func (b *Brain) observe(e Event) []Action {
 				delete(f.Sources, k)
 			}
 		}
-		if _, on := b.S.Challenged[e.FP]; !on && len(f.Fails) >= MinStuffing {
+		// Stuffing means many sources; one source guessing is brute force (behaviour.go).
+		if _, on := b.S.Challenged[e.FP]; !on && len(f.Fails) >= MinStuffing && len(f.Sources) >= MinStuffSrc {
 			ps := []float64{}
 			for range f.Fails {
 				ps = append(ps, PFailedLogin)
@@ -472,7 +474,9 @@ func (b *Brain) act(ts int64, kind, target string, c float64, reason string, ev 
 	}
 	if ttl > 0 {
 		a.Expires = ts + ttl
-		if !b.S.Monitor {
+		// Decisions are recorded even in monitor-only mode, so the brain does not
+		// re-decide the same thing on every request; Enforce ignores them there.
+		{
 			switch kind {
 			case "block-ip":
 				b.S.BlockedIP[target] = a.Expires

@@ -95,7 +95,11 @@ func (b *Brain) behave(e Event) []Action {
 		ev := []string{"application reported a successful exploit: " + e.Compromised, fmt.Sprintf("request %s %s", e.Method, trim(e.Path, 80))}
 		inc := b.incidentFor(e.Src, e.FP, e.TS, "Exploit reached the application")
 		b.S.HostileFP[e.FP] = inc
-		out = append(out, b.act(e.TS, "escalate", e.Src, PCompromised, "WAF miss: an attack reached the application and succeeded; human review of the rule set needed", ev, inc, 0))
+		why := "WAF miss: an attack reached the application and succeeded; human review of the rule set needed"
+		if b.S.Monitor {
+			why = "attack reached the application and succeeded while protection was off (decision recorded, not enforced)"
+		}
+		out = append(out, b.act(e.TS, "escalate", e.Src, PCompromised, why, ev, inc, 0))
 		out = append(out, b.act(e.TS, "block-ip", e.Src, noisyOr(PCompromised, PInlineBlock), "contain the source of a successful exploit", ev, inc, BlockTTL))
 	}
 
