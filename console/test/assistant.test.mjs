@@ -32,7 +32,7 @@ test('answers common questions with the right entry', () => {
 });
 
 test('says it is not sure instead of guessing', () => {
-  for (const q of ['what is the weather in london', 'best pizza recipe', 'asdkjh qwe']) assert.equal(ask(q, {}).kind, 'none', q);
+  for (const q of ['what is the weather in london', 'best pizza recipe', 'what is the best pizza', 'what is a good way to cook rice', 'asdkjh qwe']) assert.equal(ask(q, {}).kind, 'none', q);
 });
 
 const data = {

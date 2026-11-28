@@ -142,6 +142,8 @@ export const KB = [
 ];
 
 const STOP = new Set('a an the is are was were be been do does did i me my we our you your it its this that these those of to in on at for with by from as and or but if then so what which who whom how why when where can could should would will shall may might must about into over under than too very just also please tell explain show give'.split(' '));
+// Words that appear in many questions but say nothing about the topic.
+const GENERIC = new Set(['best', 'good', 'way', 'practic', 'practice', 'difference', 'between', 'use', 'need', 'thing', 'mean', 'work', 'happen', 'get', 'make', 'type', 'list', 'some', 'any', 'one', 'new', 'right', 'safe', 'secure', 'stop', 'prevent', 'protect', 'basic', 'step']);
 const SYN = { sqli: 'sql injection', xss: 'cross site scripting', csrf: 'cross site request forgery', ssrf: 'server side request forgery', rce: 'remote code execution', lfi: 'path traversal', ddos: 'denial service flood', dos: 'denial service', '2fa': 'mfa', otp: 'mfa', pwd: 'password', passwd: 'password', creds: 'credential', mail: 'email', 'e-mail': 'email', phish: 'phishing', bot: 'bots', ids: 'intrusion detection', ips: 'intrusion prevention', ir: 'incident response', fp: 'false positive', att: 'attack', waf: 'web application firewall' };
 const stem = w => w.length > 4 ? w.replace(/(ing|ed|es|s|ly)$/, '') : w;
 export function tokens(s) {
@@ -163,12 +165,14 @@ export function search(question, n = 3) {
   if (!INDEX) build();
   const q = [...new Set(tokens(question))];
   if (!q.length) return [];
+  const topical = q.filter(t => !GENERIC.has(t));
   const k1 = 1.4, b = 0.7;
   const scored = INDEX.docs.map(d => {
     let s = 0;
     for (const t of q) { const f = d.tf.get(t); if (!f) continue; const idf = Math.log(1 + (INDEX.N - INDEX.df.get(t) + 0.5) / (INDEX.df.get(t) + 0.5)); s += idf * (f * (k1 + 1)) / (f + k1 * (1 - b + b * d.len / INDEX.avg)); }
     const exact = d.e.q.some(x => x.toLowerCase().replace(/[?]/g, '') === String(question).toLowerCase().replace(/[?]/g, '').trim());
-    return { e: d.e, score: s + (exact ? 10 : 0), coverage: q.filter(t => d.tf.has(t)).length / q.length };
+    const tq = topical.length ? topical : q;
+    return { e: d.e, score: s + (exact ? 10 : 0), coverage: tq.filter(t => d.tf.has(t)).length / tq.length };
   }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
   return scored.slice(0, n);
 }
@@ -243,7 +247,7 @@ export function ask(question, data) {
   const live = liveAnswer(question, data);
   if (live) return { kind: 'live', ...live, related: search(question, 3).filter(r => r.score > 2).map(r => r.e.q[0]) };
   const hits = search(question, 4);
-  if (!hits.length || hits[0].score < 2.2 || hits[0].coverage < 0.34) {
+  if (!hits.length || hits[0].score < 2.2 || hits[0].coverage < 0.5) {
     return { kind: 'none', title: 'Not sure', text: 'I do not have a confident answer to that. I only answer from Sentinel\'s knowledge base and the live run, so I will not guess. Try one of these, or ask about an IP address, a rule number, an incident id, or "what happened in this run".', related: (hits.length ? hits.map(h => h.e.q[0]) : KB.slice(0, 4).map(e => e.q[0])).slice(0, 4) };
   }
   const top = hits[0];
