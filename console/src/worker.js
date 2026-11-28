@@ -99,6 +99,7 @@ export class Core {
       this.sql.exec(`CREATE TABLE IF NOT EXISTS users (u TEXT PRIMARY KEY, hash TEXT, role TEXT, tier TEXT, org TEXT, created INTEGER, active INTEGER)`);
       this.sql.exec(`CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, name TEXT, email TEXT, org TEXT, tier TEXT, usecase TEXT, status TEXT)`);
       this.sql.exec(`CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, who TEXT, what TEXT)`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS cases (id TEXT PRIMARY KEY, run TEXT, j TEXT)`);
       await boot();
       this.info = JSON.parse(globalThis.sentinelInfo());
       this.run = this.kv('run') ? JSON.parse(this.kv('run')) : null;
@@ -261,6 +262,30 @@ export class Core {
       let evs = [...this.sql.exec(`SELECT j FROM events WHERE run = ? ORDER BY seq`, run)].map(r => JSON.parse(r.j));
       if (seqs.length) evs = evs.filter(e => seqs.includes(e.seq));
       return new Response(pcapng(evs), { headers: { 'content-type': 'application/vnd.tcpdump.pcap', 'content-disposition': `attachment; filename="sentinel-${run}.pcapng"` } });
+    }
+    if (p === '/api/normalize' && m === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      return json({ out: globalThis.sentinelNormalize(String(b.s || '').slice(0, 20000)) });
+    }
+    if (p === '/api/cases') {
+      return json([...this.sql.exec(`SELECT j FROM cases WHERE run = ? ORDER BY rowid`, this.run.id)].map(r => JSON.parse(r.j)));
+    }
+    if (p === '/api/cases/update' && m === 'POST') {
+      if (!canWrite) return json({ error: 'the demo account is read-only for cases; sign in as an analyst' }, 403);
+      const b = await req.json();
+      const key = this.run.id + ':' + String(b.id);
+      const r = [...this.sql.exec(`SELECT j FROM cases WHERE id = ?`, key)];
+      if (!r.length) return json({ error: 'no such case' }, 404);
+      const c = JSON.parse(r[0].j);
+      if (['new', 'in-progress', 'resolved', 'false-positive'].includes(b.status)) c.status = b.status;
+      if (typeof b.assignee === 'string') c.assignee = b.assignee.slice(0, 60);
+      if (Number.isInteger(b.task) && c.tasks[b.task]) c.tasks[b.task].done = Boolean(b.done);
+      if (typeof b.note === 'string' && b.note.trim()) c.notes.push({ ts: Date.now(), who: s.u, text: b.note.slice(0, 1000) });
+      c.updated = Date.now();
+      this.sql.exec(`UPDATE cases SET j = ? WHERE id = ?`, JSON.stringify(c), key);
+      this.audit(s.u, `updated case ${c.id}`);
+      this.broadcast({ t: 'case', c });
+      return json(c);
     }
     if (p === '/api/runs') {
       return json([...this.sql.exec(`SELECT run, COUNT(*) AS n, MIN(ts) AS start, MAX(ts) AS end FROM events GROUP BY run ORDER BY run DESC LIMIT 5`)]);
@@ -462,6 +487,7 @@ export class Core {
     }
     ev.probe = ev.status === 404 || SENSITIVE.test(url.pathname);
     const rb = await resp.clone().text();
+    ev.rlen = rb.length;
     ev.resp = `HTTP/1.1 ${ev.status} ${statusText(ev.status)}\r\nContent-Type: ${resp.headers.get('content-type')}\r\nContent-Length: ${rb.length}\r\nServer: sentinel-edge\r\n\r\n${rb.slice(0, 600)}`;
 
     this.sql.exec(`INSERT INTO events (seq, run, ts, j) VALUES (?, ?, ?, ?)`, ev.seq, ev.run, ev.ts, JSON.stringify(ev));
@@ -488,6 +514,16 @@ export class Core {
     this.kv('brain', globalThis.brainSnapshot());
     this.broadcast({ t: 'brain', brain: this.brainSlim() });
     for (const a of acts) {
+      if (a.incident && ![...this.sql.exec(`SELECT id FROM cases WHERE id = ? AND run = ?`, this.run.id + ':' + a.incident, this.run.id)].length) {
+        const c = {
+          id: a.incident, run: this.run.id, title: a.reason, severity: a.tier, status: 'new', assignee: '', created: a.ts, updated: a.ts,
+          tasks: [{ t: 'Confirm the detection from the evidence and the packet capture', done: false }, { t: 'Check whether any request reached the application (verdict allowed)', done: false },
+            { t: 'Review the brain actions; approve or roll back', done: false }, { t: 'Export IOCs to threat intel', done: false }, { t: 'Close as resolved or false positive', done: false }],
+          notes: [{ ts: a.ts, who: 'brain', text: `Case opened automatically by decision #${a.id} (${a.kind} ${a.target}, confidence ${a.confidence}).` }],
+        };
+        this.sql.exec(`INSERT INTO cases (id, run, j) VALUES (?, ?, ?)`, this.run.id + ':' + a.incident, this.run.id, JSON.stringify(c));
+        this.broadcast({ t: 'case', c });
+      }
       if (['block-ip', 'challenge-fp', 'recommend-block-net', 'block-net', 'contained', 'watch', 'rate-limit', 'protect-account', 'escalate'].includes(a.kind)) this.alert(this.alertFor(a));
     }
     if (acts.some(a => a.kind !== 'expired')) await this.state.storage.setAlarm(Date.now() + 5000);

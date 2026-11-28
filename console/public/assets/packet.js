@@ -74,9 +74,13 @@ export function frame({ src, sport, dir, seq, ack, flags, payload }) {
   return out;
 }
 
+// Client port and connection id, shared by the capture and the Zeek-style logs.
+export function sportOf(ev) { return 1024 + (hash32(ev.src + ':' + ev.seq) % 60000); }
+export function uidOf(ev) { return 'C' + hash32('uid' + ev.run + ev.seq).toString(36) + hash32(ev.src + ev.seq).toString(36).slice(0, 6); }
+
 // The packets of one event: handshake, request, response.
 export function eventPackets(ev) {
-  const sport = 1024 + (hash32(ev.src + ':' + ev.seq) % 60000);
+  const sport = sportOf(ev);
   const cs = hash32('c' + ev.seq), ss = hash32('s' + ev.seq);
   const req = enc.encode(ev.raw || `${ev.method} ${ev.path} HTTP/1.1\r\n\r\n`);
   const res = enc.encode(ev.resp || `HTTP/1.1 ${ev.status}\r\n\r\n`);
