@@ -2,6 +2,7 @@
 // event list the edge streams over the WebSocket; nothing is hard-coded.
 import { ATTACKS, PRESETS, buildPlan, runPlan } from './attacks.js';
 import { registerTools } from './tools.js';
+import { registerAnalyst } from './analyst.js';
 import { eventPackets, SERVER_V4, SERVER_V6 } from './packet.js';
 
 const S = { events: [], actions: [], alerts: [], brain: { incidents: [] }, run: null, engine: null, policy: null, me: null, sent: {}, edge: {}, runner: null, ws: null, sel: null };
@@ -110,7 +111,9 @@ const VIEWS = {
   analyser: ['Protocol analyser', viewAnalyser], hunt: ['Threat hunt', viewHunt], lab: ['Rule lab', viewLab], evidence: ['Evidence & export', viewEvidence],
   downloads: ['Downloads & plans', viewDownloads], about: ['How this demo works', viewAbout], report: ['Run report', viewReport],
 };
-registerTools(VIEWS, () => ({ S, $, esc, fmt, pct, t, rel, api, metrics, stageOf, evRow, kpis, trafficChart, legend, alertHTML, attackName, attackById, ATTACKS, soon }));
+const CTX = () => ({ S, $, esc, fmt, pct, t, rel, api, metrics, stageOf, evRow, kpis, trafficChart, legend, alertHTML, attackName, attackById, ATTACKS, soon });
+registerTools(VIEWS, CTX);
+registerAnalyst(VIEWS, CTX);
 let current = null;
 function route() { const h = location.hash.replace(/^#\//, '').split('/'); return { v: VIEWS[h[0]] ? h[0] : 'live', arg: decodeURIComponent(h[1] || '') }; }
 function render() {
