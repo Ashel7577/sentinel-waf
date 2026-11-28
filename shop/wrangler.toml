@@ -1,0 +1,15 @@
+# NovaGear origin. No public route: reachable only through the Sentinel
+# edge's service binding (see ../console/wrangler.toml).
+name = "novagear-shop"
+main = "src/index.js"
+compatibility_date = "2025-03-01"
+workers_dev = false
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "Store"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Store"]
