@@ -1,0 +1,238 @@
+// NovaGear: a small outdoor-gear shop used as the protected application.
+//
+// It has no public URL (workers_dev = false). The only way in is through the
+// Sentinel edge, which reaches it over a Cloudflare service binding, the way
+// a real origin sits behind a WAF/CDN.
+//
+// It is vulnerable on purpose. Nothing here executes attacker input; instead
+// each vulnerable handler recognises when a payload *would* have worked
+// against the naive code it imitates, returns what a real vulnerable app
+// would leak, and reports it in the X-Origin-Compromised response header.
+// That header is the ground truth Sentinel's console uses to say whether an
+// attack that got through actually succeeded.
+
+const PRODUCTS = [
+  { id: 1, name: 'Trail Runner X2', cat: 'Footwear', price: 129, color: '#0ea5e9', icon: 'shoe', desc: 'Lightweight trail shoe with a rock plate and 6 mm drop.' },
+  { id: 2, name: 'Summit Shell Jacket', cat: 'Jackets', price: 219, color: '#f97316', icon: 'jacket', desc: 'Three-layer waterproof shell, 20k/20k, pit zips.' },
+  { id: 3, name: 'Basecamp 40L Pack', cat: 'Packs', price: 159, color: '#22c55e', icon: 'pack', desc: 'Top-loading 40 litre pack with a ventilated back panel.' },
+  { id: 4, name: 'Ridge Merino Hoodie', cat: 'Layers', price: 99, color: '#a855f7', icon: 'hoodie', desc: '200 gsm merino wool, odour resistant, thumb loops.' },
+  { id: 5, name: 'Glacier Insulated Bottle', cat: 'Gear', price: 34, color: '#14b8a6', icon: 'bottle', desc: 'Keeps drinks cold for 24 hours, hot for 12.' },
+  { id: 6, name: 'Canyon Trekking Poles', cat: 'Gear', price: 79, color: '#eab308', icon: 'poles', desc: 'Carbon, flick-lock, 270 g per pair.' },
+  { id: 7, name: 'Alpine Down Vest', cat: 'Layers', price: 149, color: '#ef4444', icon: 'vest', desc: '800-fill responsibly sourced down.' },
+  { id: 8, name: 'Ridgeline Tent 2P', cat: 'Shelter', price: 349, color: '#6366f1', icon: 'tent', desc: 'Two-person freestanding tent, 1.6 kg.' },
+  { id: 9, name: 'Headlamp Pro 400', cat: 'Gear', price: 49, color: '#f59e0b', icon: 'lamp', desc: '400 lumen headlamp, USB-C rechargeable.' },
+  { id: 10, name: 'Storm Gaiters', cat: 'Footwear', price: 39, color: '#64748b', icon: 'gaiter', desc: 'Waterproof gaiters for snow and scree.' },
+  { id: 11, name: 'Peak Softshell Pants', cat: 'Layers', price: 129, color: '#0891b2', icon: 'pants', desc: 'Stretch softshell with a DWR finish.' },
+  { id: 12, name: 'Camp Stove Mini', cat: 'Gear', price: 59, color: '#dc2626', icon: 'stove', desc: 'Canister stove, boils 1 L in 3.5 minutes.' },
+];
+const ACCOUNTS = {
+  'alex@novagear.shop': 'correct-horse-battery', 'sam@novagear.shop': 'blue-otter-42', 'kim@novagear.shop': 'maple-sunrise-7',
+  'admin@novagear.shop': 'Winter2026!',
+};
+const LEAK_USERS = [
+  { id: 1, email: 'admin@novagear.shop', password_hash: '$2b$12$Q9lMZfX1u0QY…' },
+  { id: 2, email: 'alex@novagear.shop', password_hash: '$2b$12$8xT2bQkWm4Fd…' },
+];
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const ICONS = {
+  shoe: '<path d="M10 62c14 0 22-6 30-16l10 4c8 4 18 6 30 6 10 0 14 6 14 12H10z"/>',
+  jacket: '<path d="M34 14h32l14 14-8 10-6-6v50H34V32l-6 6-8-10z"/>',
+  pack: '<rect x="28" y="20" width="44" height="62" rx="12"/><rect x="36" y="44" width="28" height="22" rx="4" fill="#fff" opacity=".35"/>',
+  hoodie: '<path d="M38 12c0 8 6 12 12 12s12-4 12-12l18 12-8 14-6-4v48H34V34l-6 4-8-14z"/>',
+  bottle: '<rect x="38" y="24" width="24" height="60" rx="8"/><rect x="42" y="12" width="16" height="12" rx="3"/>',
+  poles: '<path d="M36 14l6 72M64 14l-6 72" stroke-width="6" stroke="currentColor"/>',
+  vest: '<path d="M34 16h10l6 10 6-10h10l8 14v54H26V30z"/>',
+  tent: '<path d="M10 80L50 18l40 62z"/><path d="M50 80V40l-12 40z" fill="#fff" opacity=".35"/>',
+  lamp: '<circle cx="50" cy="50" r="18"/><path d="M14 50h18M68 50h18" stroke-width="8" stroke="currentColor"/>',
+  gaiter: '<path d="M38 14h24v52l12 14H30l8-14z"/>',
+  pants: '<path d="M32 14h36l4 72H56l-6-46-6 46H28z"/>',
+  stove: '<rect x="30" y="44" width="40" height="40" rx="6"/><path d="M50 14c8 10 0 14 0 22-8-6-4-14 0-22z"/>',
+};
+const art = p => `<svg viewBox="0 0 100 100" style="color:${p.color}"><rect width="100" height="100" rx="14" fill="${p.color}" opacity=".12"/><g fill="currentColor">${ICONS[p.icon]}</g></svg>`;
+
+function page(title, body, cart = 0) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · NovaGear</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#f6f5f1;color:#1c1b19}a{color:inherit;text-decoration:none}
+header{background:#13202b;color:#fff;position:sticky;top:0;z-index:2}.bar{max-width:1120px;margin:auto;display:flex;align-items:center;gap:22px;padding:14px 20px}
+.logo{font-weight:800;font-size:20px;letter-spacing:.3px}.logo span{color:#38bdf8}nav a{color:#cfe0ee;font-size:14px;margin-right:16px}nav a:hover{color:#fff}
+form.s{flex:1;display:flex}form.s input{flex:1;padding:9px 12px;border-radius:8px 0 0 8px;border:0;font:inherit}form.s button{border:0;background:#38bdf8;color:#03202d;padding:0 14px;border-radius:0 8px 8px 0;font-weight:700}
+.cart{background:#1f3343;padding:7px 12px;border-radius:8px;font-size:14px}main{max-width:1120px;margin:24px auto;padding:0 20px}
+.hero{background:linear-gradient(120deg,#0f3a52,#145e7c);color:#fff;border-radius:16px;padding:34px;display:flex;justify-content:space-between;align-items:center;gap:20px}
+.hero h1{margin:0 0 8px;font-size:32px}.hero p{margin:0;color:#cde7f5}.btn{display:inline-block;background:#38bdf8;color:#03202d;font-weight:700;padding:10px 16px;border-radius:10px;border:0;cursor:pointer;font:inherit;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px;margin-top:22px}.card{background:#fff;border:1px solid #e6e3dc;border-radius:14px;padding:14px;transition:box-shadow .15s}.card:hover{box-shadow:0 8px 24px rgba(0,0,0,.08)}
+.card svg{width:100%;height:150px}.card .n{font-weight:650;margin-top:8px}.card .p{color:#0f766e;font-weight:700}.muted{color:#77736a;font-size:14px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px}.panel{background:#fff;border:1px solid #e6e3dc;border-radius:14px;padding:22px}input,textarea,select{width:100%;padding:10px;border:1px solid #d6d2c8;border-radius:8px;font:inherit;margin:6px 0 12px}
+footer{max-width:1120px;margin:40px auto;padding:20px;color:#8a867c;font-size:13px;border-top:1px solid #e2ded5}.tag{display:inline-block;background:#e0f2fe;color:#075985;font-size:12px;padding:2px 8px;border-radius:999px}
+.review{border-top:1px solid #eee;padding:10px 0}@media(max-width:760px){.two{grid-template-columns:1fr}.hero{flex-direction:column;align-items:flex-start}nav{display:none}}
+</style></head><body><header><div class="bar"><a class="logo" href="/shop/">Nova<span>Gear</span></a><nav><a href="/shop/c/Footwear">Footwear</a><a href="/shop/c/Jackets">Jackets</a><a href="/shop/c/Gear">Gear</a><a href="/shop/account">Account</a></nav>
+<form class="s" action="/shop/search"><input name="q" placeholder="Search gear…"><button>Search</button></form><a class="cart" href="/shop/cart">Cart · ${cart}</a></div></header>
+<main>${body}</main><footer>NovaGear demo store · protected by Sentinel WAF · prices in USD · <a href="/shop/status">store status</a> · <a href="/shop/go?url=/shop/">home</a></footer></body></html>`;
+}
+
+const html = (body, status = 200, extra = {}) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', ...extra } });
+const json = (v, status = 200, extra = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...extra } });
+const pwned = (resp, why) => { resp.headers.set('x-origin-compromised', why); return resp; };
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const p = url.pathname.replace(/^\/shop/, '') || '/';
+    const q = url.searchParams;
+    const cart = Number((req.headers.get('cookie') || '').match(/cart=(\d+)/)?.[1] || 0);
+    const store = env.STORE.get(env.STORE.idFromName('store'));
+    const ua = req.headers.get('user-agent') || '';
+
+    // Access logging through a vulnerable Java logger (Log4Shell, CVE-2021-44228).
+    for (const [k, v] of req.headers) {
+      if (/\$\{\s*(jndi|j\$\{|::-j|lower:j|upper:j)/i.test(v)) {
+        return pwned(html(page('NovaGear', '<h1>Outdoor gear</h1>')), `Log4Shell: JNDI lookup in the ${k} header triggered an outbound LDAP call`);
+      }
+    }
+    if (/^\(\)\s*\{/.test(ua)) return pwned(html('ok'), 'Shellshock: bash function definition in User-Agent executed by a CGI script');
+
+    if (p === '/' && req.method === 'GET') {
+      return html(page('Outdoor gear', `<div class="hero"><div><h1>Gear up for winter</h1><p>Free shipping over $99 · 30-day returns</p></div><a class="btn" href="/shop/c/Jackets">Shop jackets</a></div>
+        <div class="grid">${PRODUCTS.map(x => `<a class="card" href="/shop/product/${x.id}">${art(x)}<div class="n">${esc(x.name)}</div><div class="muted">${x.cat}</div><div class="p">$${x.price}</div></a>`).join('')}</div>`, cart));
+    }
+    const cm = p.match(/^\/c\/(\w+)$/);
+    if (cm) {
+      const list = PRODUCTS.filter(x => x.cat === cm[1]);
+      return html(page(cm[1], `<h1>${esc(cm[1])}</h1><div class="grid">${list.map(x => `<a class="card" href="/shop/product/${x.id}">${art(x)}<div class="n">${esc(x.name)}</div><div class="p">$${x.price}</div></a>`).join('') || '<p>No products.</p>'}</div>`, cart));
+    }
+
+    // Reflected XSS: the query is echoed without encoding in the vulnerable version.
+    if (p === '/search') {
+      const term = q.get('q') || '';
+      const hits = PRODUCTS.filter(x => (x.name + ' ' + x.cat).toLowerCase().includes(term.toLowerCase()));
+      const body = `<h1>Results for “${esc(term)}”</h1><div class="grid">${hits.map(x => `<a class="card" href="/shop/product/${x.id}">${art(x)}<div class="n">${esc(x.name)}</div><div class="p">$${x.price}</div></a>`).join('') || '<p class="muted">No products found.</p>'}</div>`;
+      const r = html(page('Search', body, cart));
+      if (/<\s*script|on(error|load|mouseover|focus|toggle)\s*=|javascript:|<\s*svg[^>]*on|<\s*iframe|<\s*img[^>]+src\s*=\s*x/i.test(term)) return pwned(r, 'reflected XSS: script would run in the victim\'s browser');
+      // Server-side template rendering of the query string (SSTI)
+      if (/\{\{.*\}\}|\$\{.*\}|<%.*%>|#\{.*\}/.test(term)) return pwned(r, 'server-side template injection: expression evaluated on the server');
+      // SSRF via search-by-URL feature
+      return r;
+    }
+
+    const pm = p.match(/^\/product\/(\d+)$/);
+    if (pm && req.method === 'GET') {
+      const x = PRODUCTS.find(y => y.id === Number(pm[1]));
+      if (!x) return html(page('Not found', '<h1>Product not found</h1>', cart), 404);
+      const reviews = await (await store.fetch('https://store/reviews?id=' + x.id)).json();
+      return html(page(x.name, `<div class="two"><div class="panel">${art(x)}</div><div><span class="tag">${x.cat}</span><h1>${esc(x.name)}</h1><p class="p" style="font-size:22px;color:#0f766e;font-weight:700">$${x.price}</p><p>${esc(x.desc)}</p>
+        <form method="post" action="/shop/cart/add"><input type="hidden" name="id" value="${x.id}"><button class="btn">Add to cart</button></form>
+        <h3 style="margin-top:28px">Reviews</h3>${reviews.map(r => `<div class="review"><b>${esc(r.name)}</b> <span class="muted">${'★'.repeat(r.stars)}</span><div>${esc(r.text)}</div></div>`).join('') || '<p class="muted">No reviews yet.</p>'}
+        <form method="post" action="/shop/product/${x.id}/review"><input name="name" placeholder="Your name"><textarea name="text" placeholder="Your review"></textarea><button class="btn">Post review</button></form></div></div>`, cart));
+    }
+    // Stored XSS: reviews are rendered on every product page.
+    const rm = p.match(/^\/product\/(\d+)\/review$/);
+    if (rm && req.method === 'POST') {
+      const f = new URLSearchParams(await req.text());
+      const text = (f.get('text') || '').slice(0, 500), name = (f.get('name') || 'Anonymous').slice(0, 40);
+      const evil = /<\s*script|on\w+\s*=|javascript:|<\s*iframe|<\s*svg/i.test(text + name);
+      if (!evil) await store.fetch('https://store/reviews', { method: 'POST', body: JSON.stringify({ id: Number(rm[1]), name, text, stars: 5 }) });
+      const r = html(page('Thanks', '<h1>Thanks for your review</h1>'), 200);
+      return evil ? pwned(r, 'stored XSS: script saved in a review and served to every visitor') : r;
+    }
+
+    // SQL injection: id concatenated into the SQL string.
+    if (p === '/api/products') {
+      const id = q.get('id');
+      if (id === null) return json(PRODUCTS.map(({ icon, color, ...x }) => x));
+      if (/^\d+$/.test(id)) { const x = PRODUCTS.find(y => y.id === Number(id)); return x ? json(x) : json({ error: 'not found' }, 404); }
+      if (/union[\s\S]*select/i.test(id)) return pwned(json({ rows: LEAK_USERS }), 'SQL injection: UNION SELECT dumped the users table');
+      if (/sleep\s*\(|benchmark\s*\(|pg_sleep|waitfor\s+delay/i.test(id)) return pwned(json({ error: null, took_ms: 5012 }), 'SQL injection: time-based payload delayed the database 5 s');
+      if (/'\s*(or|and)\s|\b(or|and)\b\s*['"\d(]|--|#|\/\*|extractvalue|updatexml|convert\(/i.test(id)) return pwned(json({ rows: PRODUCTS.length + ' rows', note: 'WHERE clause bypassed' }), 'SQL injection: boolean condition rewrote the WHERE clause');
+      return json({ error: `You have an error in your SQL syntax near '${id.slice(0, 40)}'` }, 500);
+    }
+
+    // Login without lockout or rate limiting.
+    if (p === '/login' && req.method === 'POST') {
+      let email = '', password = '';
+      const body = await req.text();
+      try {
+        if ((req.headers.get('content-type') || '').includes('json')) ({ email = '', password = '' } = JSON.parse(body || '{}'));
+        else { const f = new URLSearchParams(body); email = f.get('email') || ''; password = f.get('password') || ''; }
+      } catch { /* malformed */ }
+      if (typeof email === 'object' || typeof password === 'object') return pwned(json({ ok: true, user: 'admin@novagear.shop' }), 'NoSQL injection: operator object bypassed the password check');
+      const ok = ACCOUNTS[email] && ACCOUNTS[email] === password;
+      const r = json(ok ? { ok: true, user: email } : { ok: false, error: 'invalid email or password' }, ok ? 200 : 401, { 'x-origin-login': `${ok ? 'ok' : 'fail'};${email}` });
+      return ok && email === 'admin@novagear.shop' ? pwned(r, 'account takeover: admin password guessed') : r;
+    }
+    if (p === '/account') return html(page('Sign in', `<div class="panel" style="max-width:420px"><h1>Sign in</h1><form method="post" action="/shop/login"><input name="email" placeholder="Email"><input name="password" type="password" placeholder="Password"><button class="btn">Sign in</button></form></div>`, cart));
+
+    // NoSQL injection in a JSON user lookup.
+    if (p === '/api/users/lookup' && req.method === 'POST') {
+      let b = {};
+      try { b = JSON.parse(await req.text()); } catch { /* */ }
+      if (b && typeof b.email === 'object') return pwned(json({ users: LEAK_USERS }), 'NoSQL injection: $ne/$gt operator returned every user');
+      return json({ users: [] });
+    }
+
+    // OS command injection in the store-status ping tool.
+    if (p === '/api/ping' || p === '/status') {
+      const host = q.get('host') || 'api.novagear.shop';
+      if (/[;|&`\n]|\$\(/.test(host)) return pwned(json({ output: 'uid=33(www-data) gid=33(www-data) groups=33(www-data)' }), 'OS command injection: shell command executed on the server');
+      return p === '/status' ? html(page('Store status', `<h1>All systems operational</h1><p class="muted">Ping ${esc(host)}: 3 packets transmitted, 3 received</p>`)) : json({ output: `PING ${host}: 3 packets transmitted, 3 received` });
+    }
+    // Path traversal in invoice download.
+    if (p === '/download') {
+      const f = q.get('file') || '';
+      if (/\.\.[\/\\]|\.\.%2f|^\/etc|^[a-z]:\\/i.test(decodeURIComponent(f))) return pwned(html('root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33::/var/www:/usr/sbin/nologin\n'), 'path traversal: read a file outside the invoices folder');
+      return /^invoice-\d+\.pdf$/.test(f) ? new Response('%PDF-1.7 invoice', { headers: { 'content-type': 'application/pdf' } }) : html(page('Not found', '<h1>Invoice not found</h1>'), 404);
+    }
+    // SSRF in supplier stock check.
+    if (p === '/api/stock') {
+      const target = q.get('url') || '';
+      if (/169\.254\.169\.254|metadata\.google|localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|^file:|^gopher:|^dict:/i.test(target)) return pwned(json({ body: '{"Code":"Success","AccessKeyId":"ASIA…","SecretAccessKey":"…"}' }), 'SSRF: server fetched an internal address (cloud metadata / localhost)');
+      return json({ supplier: target || 'default', in_stock: true });
+    }
+    // XXE in bulk product import.
+    if (p === '/api/import' && req.method === 'POST') {
+      const xml = await req.text();
+      if (/<!ENTITY[^>]+SYSTEM/i.test(xml)) return pwned(json({ imported: 0, error: 'root:x:0:0:root:/root:/bin/bash' }), 'XXE: external entity read a server file');
+      return json({ imported: (xml.match(/<product>/g) || []).length });
+    }
+    // SSTI in e-mail template preview.
+    if (p === '/preview') {
+      const tpl = q.get('tpl') || 'Hello {{name}}';
+      if (/\{\{\s*[\d\s*+\-\/]+\}\}|__class__|__globals__|\$\{[^}]*\}|<%=/.test(tpl)) return pwned(html('Hello 49'), 'server-side template injection: attacker expression evaluated');
+      return html(esc(tpl.replace('{{name}}', 'Alex')));
+    }
+    // Unrestricted file upload.
+    if (p === '/upload' && req.method === 'POST') {
+      const body = await req.text();
+      const name = body.match(/filename="([^"]+)"/)?.[1] || '';
+      if (/\.(php\d?|phtml|jsp|aspx?|cgi|sh)$/i.test(name) || /<\?php|<%@|Runtime\.getRuntime/i.test(body)) return pwned(json({ saved: '/uploads/' + name }), 'web shell uploaded to a web-served folder');
+      return json({ saved: '/uploads/' + (name || 'avatar.png') });
+    }
+    // Open redirect.
+    if (p === '/go') {
+      const to = q.get('url') || '/shop/';
+      if (/^(https?:)?\/\//i.test(to) && !/^https?:\/\/[^/]*novagear/i.test(to)) return pwned(new Response(null, { status: 302, headers: { location: to } }), 'open redirect to an external site (phishing)');
+      return new Response(null, { status: 302, headers: { location: to.startsWith('/') ? to : '/shop/' } });
+    }
+    if (p === '/cart/add' && req.method === 'POST') return new Response(null, { status: 303, headers: { location: '/shop/cart', 'set-cookie': `cart=${cart + 1}; Path=/shop; SameSite=Lax` } });
+    if (p === '/cart') return html(page('Cart', `<div class="panel" style="max-width:520px"><h1>Your cart</h1><p>${cart} item(s)</p><a class="btn" href="/shop/checkout">Checkout</a></div>`, cart));
+    if (p === '/checkout') return html(page('Checkout', `<div class="panel" style="max-width:520px"><h1>Checkout</h1><input placeholder="Name"><input placeholder="Address"><input placeholder="Card number (demo — do not enter real data)" disabled><button class="btn" disabled>Place order</button></div>`, cart));
+    if (p === '/robots.txt') return new Response('User-agent: *\nDisallow: /admin/\n', { headers: { 'content-type': 'text/plain' } });
+    return html(page('Not found', '<h1>404 — page not found</h1>', cart), 404);
+  },
+};
+
+// Reviews are stored so stored-XSS attempts that get through would persist.
+export class Store {
+  constructor(state) { this.sql = state.storage.sql; this.sql.exec('CREATE TABLE IF NOT EXISTS reviews (id INTEGER, name TEXT, text TEXT, stars INTEGER, ts INTEGER)'); }
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (req.method === 'POST') {
+      const r = await req.json();
+      this.sql.exec('INSERT INTO reviews VALUES (?, ?, ?, ?, ?)', r.id, r.name, r.text, r.stars, Date.now());
+      this.sql.exec('DELETE FROM reviews WHERE rowid NOT IN (SELECT rowid FROM reviews ORDER BY ts DESC LIMIT 200)');
+      return new Response('ok');
+    }
+    return Response.json([...this.sql.exec('SELECT name, text, stars FROM reviews WHERE id = ? ORDER BY ts DESC LIMIT 8', Number(u.searchParams.get('id')))]);
+  }
+}
