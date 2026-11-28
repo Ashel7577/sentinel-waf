@@ -22,11 +22,12 @@ const (
 	DDoSFree      = 40     // requests per FloodWindow for one fingerprint across sources
 	PDDoSReq      = 0.03   // each request beyond DDoSFree
 	MinDDoSSrc    = 5      // sources before a fingerprint flood counts as distributed
-	MinPerSrc     = 8      // and each source must itself be fast: real users sharing a browser fingerprint are not
+	MinPerSrc     = 5      // and each source must itself be fast (>= 0.5 req/s); real shoppers run at about 0.25
 	PAcctFail     = 0.12   // one failed login against the same account
 	MinAcctFails  = 5      // failed logins before an account is scored
-	ScrapeFree    = 10     // distinct catalogue items per Window before it is unusual
-	PScrapeItem   = 0.05   // each distinct item beyond ScrapeFree
+	ScrapeFree    = 10     // catalogue reads per Window before it is unusual
+	PScrapeItem   = 0.05   // each catalogue read beyond ScrapeFree
+	MinDistinct   = 6      // and it must cover several different items
 	PSequential   = 0.30   // item ids requested in increasing order
 	PCompromised  = 0.90   // the application reported a successful exploit
 	PSingleBrute  = 0.75   // all failed logins for the account come from one source
@@ -41,6 +42,7 @@ type behaviour struct {
 	Items     map[string]int64 `json:"items"` // catalogue items seen (Window)
 	ItemOrder []string         `json:"item_order"`
 	Other     []int64          `json:"other"` // non-catalogue requests (Window)
+	Reads     []int64          `json:"reads"` // catalogue reads (Window)
 	Flagged   map[string]bool  `json:"flagged"`
 	Seen      map[string]int64 `json:"seen,omitempty"`
 }
@@ -207,6 +209,7 @@ func (b *Brain) behave(e Event) []Action {
 
 	// Scraping the catalogue.
 	bh.Other = pruneWin(bh.Other, e.TS, Window)
+	bh.Reads = pruneWin(bh.Reads, e.TS, Window)
 	for k, t := range bh.Items {
 		if e.TS-t > Window {
 			delete(bh.Items, k)
@@ -220,17 +223,18 @@ func (b *Brain) behave(e Event) []Action {
 			}
 		}
 		bh.Items[e.Resource] = e.TS
+		bh.Reads = append(bh.Reads, e.TS)
 	} else {
 		bh.Other = append(bh.Other, e.TS)
 	}
-	if n := len(bh.Items); n > ScrapeFree && !bh.Flagged["scrape"] && !b.blocked(e.Src, e.TS) {
+	if n := len(bh.Reads); n > ScrapeFree && len(bh.Items) >= MinDistinct && !bh.Flagged["scrape"] && !b.blocked(e.Src, e.TS) {
 		ratio := float64(n) / float64(n+len(bh.Other))
 		if ratio >= 0.8 {
 			ps := []float64{}
 			for i := ScrapeFree; i < n; i++ {
 				ps = append(ps, PScrapeItem)
 			}
-			ev := []string{fmt.Sprintf("%d different catalogue items in 60 s", n), fmt.Sprintf("%.0f%% of its requests are catalogue reads", ratio*100)}
+			ev := []string{fmt.Sprintf("%d catalogue reads in 60 s covering %d different items", n, len(bh.Items)), fmt.Sprintf("%.0f%% of its requests are catalogue reads", ratio*100)}
 			if sequential(bh.ItemOrder) {
 				ps = append(ps, PSequential)
 				ev = append(ev, "item ids requested in increasing order")

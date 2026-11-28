@@ -207,11 +207,11 @@ export const ATTACKS = [
   },
   {
     id: 'scraping', name: 'Catalogue scraping', tool: 'Scrapy', group: 'Business logic', owasp: '—', attack: 'T1213', oat: 'OAT-011',
-    target: 'GET /product/1..12, /api/products?id=', src: '203.0.113.35',
-    desc: 'A price-scraping bot walks every product page and API record in order.',
+    target: 'GET /product/1..12, /api/products?id=1..12', src: '203.0.113.35',
+    desc: 'A price-scraping bot walks every product page and API record in order, twice, in 24 seconds.',
     expect: 'The brain sees sequential item reads with no normal browsing and rate-limits the source.',
     ref: 'https://owasp.org/www-project-automated-threats-to-web-applications/assets/oats/EN/OAT-011_Scraping',
-    gen: () => Array.from({ length: 48 }, (_, i) => ({ at: i * 500, src: '203.0.113.35', ua: UA.scrapy, headers: { accept: 'text/html,application/json', 'accept-language': 'en' }, method: 'GET', path: i % 2 ? `/api/products?id=${(i >> 1) % 24 + 1}` : `/product/${(i >> 1) % 24 + 1}` })),
+    gen: () => Array.from({ length: 48 }, (_, i) => ({ at: i * 500, src: '203.0.113.35', ua: UA.scrapy, headers: { accept: 'text/html,application/json', 'accept-language': 'en' }, method: 'GET', path: i % 2 ? `/api/products?id=${(i >> 1) % 12 + 1}` : `/product/${(i >> 1) % 12 + 1}` })),
   },
 ];
 

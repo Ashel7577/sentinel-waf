@@ -110,6 +110,35 @@ func TestScrapingRateLimited(t *testing.T) {
 	}
 }
 
+// The shop has 12 products: a scraper re-reads the whole catalogue (page and API) quickly.
+func TestScrapingSmallCatalogue(t *testing.T) {
+	b := New()
+	var all []Action
+	for i := 0; i < 48; i++ {
+		id := (i>>1)%12 + 1
+		path := fmt.Sprintf("/product/%d", id)
+		if i%2 == 1 {
+			path = fmt.Sprintf("/api/products?id=%d", id)
+		}
+		all = append(all, b.Observe(Event{TS: int64(i * 500), Src: "203.0.113.35", FP: "scrapy", Path: path, Status: 200, Verdict: "allowed", Resource: fmt.Sprintf("product:%d", id)})...)
+	}
+	if has(all, "rate-limit") == nil {
+		t.Fatalf("scraper of a 12-item catalogue missed: %v", kinds(all))
+	}
+}
+
+// Measured on the edge: 24 bots, 186 requests in 10 s (7.75 per bot) slipped under a gate of 8.
+func TestDistributedFloodAtMeasuredRate(t *testing.T) {
+	b := New()
+	var all []Action
+	for i := 0; i < 260; i++ { // 260 requests over 14.7 s from 24 sources
+		all = append(all, b.Observe(Event{TS: int64(i) * 14700 / 260, Src: fmt.Sprintf("198.51.100.%d", 150+i%24), FP: "botnet", Path: "/", Status: 200, Verdict: "allowed"})...)
+	}
+	if has(all, "challenge-fp") == nil {
+		t.Fatalf("measured botnet rate missed: %v", kinds(all))
+	}
+}
+
 func TestShopperBrowsingProductsIsNotScraping(t *testing.T) {
 	b := New()
 	for i := 1; i <= 30; i++ {
