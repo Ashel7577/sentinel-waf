@@ -177,3 +177,24 @@ func TestRateLimitExpiresAndCanBeRolledBack(t *testing.T) {
 		t.Fatalf("still enforced after rollback: %q", v)
 	}
 }
+
+// Measured on the edge: in monitor-only mode the brain re-decided the same
+// block on every request because decisions were only recorded when enforced.
+func TestMonitorModeDecidesOnce(t *testing.T) {
+	b := New()
+	b.S.Monitor = true
+	var all []Action
+	for i := 0; i < 60; i++ {
+		all = append(all, b.Observe(Event{TS: int64(i * 300), Src: "203.0.113.33", FP: "hydra", Method: "POST", Path: "/login", Status: 401, Verdict: "allowed", Login: true, LoginFailed: true, Account: "admin@novagear.shop"})...)
+	}
+	n := map[string]int{}
+	for _, a := range all {
+		n[a.Kind]++
+	}
+	if n["protect-account"] != 1 || n["block-ip"] != 1 || n["challenge-fp"] != 0 {
+		t.Fatalf("want one protect-account, one block-ip, no stuffing; got %v", n)
+	}
+	if v, _ := b.EnforceRequest("203.0.113.33", "hydra", "admin@novagear.shop", 20000); v != "" {
+		t.Fatalf("monitor mode must not enforce, got %q", v)
+	}
+}
