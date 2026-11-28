@@ -2,6 +2,59 @@
 
 ![ci](https://github.com/Ashel7577/sentinel-waf/actions/workflows/ci.yml/badge.svg)
 
+## Live demo: watch it stop an attack
+
+**Console:** https://sentinel-soc.natziai.workers.dev · sign in with `demo` / `sentinel-demo` and press **Launch attack**.
+
+![Live attack in progress](docs/v1/02-live-mid-attack.png)
+
+The console sits in front of a deliberately vulnerable demo shop (`/shop`). Pressing **Launch attack** sends a four-stage attack and eight real-user sessions as real HTTP requests. Every request passes through Sentinel's Go engine, compiled to WebAssembly and running in a Cloudflare Worker. Sentinel's **autonomous response brain** (`internal/brain`, also Go) correlates the verdicts, scores its confidence, and blocks, challenges or escalates without a human. Each decision reaches the SOC head's alert feed within the same second.
+
+You can attack it yourself too. Your request shows up live in the console:
+
+```bash
+curl -i "https://sentinel-soc.natziai.workers.dev/shop/api/products?id=1%27%20OR%20%271%27=%271"   # 403, blocked by the engine
+curl -i "https://sentinel-soc.natziai.workers.dev/shop/api/products?id=3"                          # 200, allowed
+```
+
+### One recorded run (R-20261129034750)
+
+Every number below was counted from that run's event log, which is published next to the report: [`events.jsonl`](docs/v1/run-R-20261129034750.events.jsonl), [`pcapng`](docs/v1/run-R-20261129034750.pcapng), [PDF report](docs/v1/Sentinel-Live-Attack-Report.pdf).
+
+| Actor | Requests | Blocked by signatures | Dropped (brain block) | Challenged (brain) | Reached the app | Compromised |
+|---|---|---|---|---|---|---|
+| Recon: Nikto-style scan | 30 | 30 | 0 | 0 | 0 | 0 |
+| SQL injection: sqlmap payloads | 44 | 5 | 39 | 0 | 0 | 0 |
+| Credential stuffing: 32 addresses | 140 | 0 | 0 | 127 | 13 failed logins | 0 |
+| Exploit chain from a new address | 24 | 3 | 21 | 0 | 0 | 0 |
+| **Real users** (8 sessions) | 167 | 0 | 0 | 0 | 167 | 0 |
+
+Six more exploit requests (Log4Shell and Shellshock payloads) were answered by Cloudflare's own managed rules before they reached the Worker, so they are not in Sentinel's log.
+
+What the brain did, with no human involved except where its guardrail requires one:
+
+| t | Decision | Confidence | Evidence |
+|---|---|---|---|
+| +3.8 s | watchlist 203.0.113.77 (P3) | 0.452 | 6 probes of sensitive paths, attack-tool user agent |
+| +17.7 s | **block** 203.0.113.77 (P1) | 0.925 | 4 SQLi requests blocked inline, on the watchlist, sqlmap user agent |
+| +38.1 s | **challenge** the stuffing bot's fingerprint (P2) | 0.711 | 13 failed logins from 13 addresses, 100% failure rate |
+| +38.1 s | recommend blocking 198.51.100.0/24: **needs a human** | 0.711 | wider than one address, so it waits for SOC approval |
+| +61.4 s | **block** 192.0.2.15 (P1) | 0.946 | 3 exploit families + same client fingerprint as the blocked attacker |
+| +106 s / +116 s | both incidents contained | — | no hostile request for 45 s; 0 requests got through after the actions |
+
+Confidence is a noisy-OR over the evidence, `1 − Π(1 − pᵢ)`, so every number in that table can be recomputed by hand from the weights in [`internal/brain`](internal/brain/brain.go).
+
+**Simulated, and why.** A browser has one IP address and cannot set `User-Agent`. The attack runner therefore names the source address (RFC 5737 / RFC 2544 test ranges only) and the tool's user agent in `X-Sim-*` headers. The edge honours those headers only with the token it issued for that run. Ethernet/IP/TCP framing in the pcapng is reconstructed around the real HTTP bytes. Everything else is real, including the engine, the brain, the blocks and the counts. CI runs the same attack against a local copy of the Worker on every push and fails the build if any real user is blocked or any request compromises the shop.
+
+| | |
+|---|---|
+| ![Incident](docs/v1/04-incident.png) | ![Protocol analyser](docs/v1/06-analyser.png) |
+| ![Brain](docs/v1/05-brain.png) | ![Rule lab](docs/v1/08-rule-lab.png) |
+
+The console also includes a Wireshark-style protocol analyser with pcapng export, threat hunting, a rule lab, evidence export, and a separate admin portal for users, plans, access requests and the brain's monitor-only switch. Source: [`console/`](console).
+
+---
+
 I built Sentinel because my first WAF project didn't hold up when I looked at it honestly. It was mostly regexes, the "ML" part never actually ran, and I had no idea how good or bad it really was. So this time the rule was simple: every claim has to come with a number, and the number has to come from data I didn't write myself.
 
 Sentinel is a reverse proxy written in Go that sits in front of a web app and blocks attacks before they reach it. Instead of matching keywords, it tokenizes input the way a database would. That is the difference between blocking `' OR 1=1--` and letting `O'Reilly and sons` through. To keep myself honest, I benchmarked it head to head against **OWASP Coraza + Core Rule Set v4**, the open-source WAF most people actually deploy, on the exact same requests.
