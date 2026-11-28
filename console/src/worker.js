@@ -75,78 +75,8 @@ async function checkPassword(pass, stored) {
   return d === 0;
 }
 
-// ---------- demo shop (the protected application) ----------
-const PRODUCTS = [
-  { id: 1, name: 'Trail Runner X2', price: 129 }, { id: 2, name: 'Summit Shell Jacket', price: 219 },
-  { id: 3, name: 'Basecamp 40L Pack', price: 159 }, { id: 4, name: 'Ridge Merino Hoodie', price: 99 },
-  { id: 5, name: 'Glacier Insulated Bottle', price: 34 }, { id: 6, name: 'Canyon Trekking Poles', price: 79 },
-];
-const SHOP_ACCOUNTS = { 'alex@novagear.shop': 'correct-horse-battery', 'sam@novagear.shop': 'blue-otter-42', 'kim@novagear.shop': 'maple-sunrise-7' };
-
-function shopPage(title, body) {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · NovaGear</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;background:#f7f7f5;color:#1d1d1b}header{background:#14324a;color:#fff;padding:14px 24px;display:flex;gap:24px;align-items:center}header b{font-size:18px}header a{color:#cfe3f2;text-decoration:none}main{max-width:960px;margin:24px auto;padding:0 16px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px}.card{background:#fff;border:1px solid #e2e2de;border-radius:8px;padding:16px}.note{font-size:12px;color:#777;margin-top:32px}</style></head>
-<body><header><b>NovaGear</b><a href="/shop/">Shop</a><a href="/shop/search?q=jacket">Search</a><a href="/shop/cart">Cart</a><a href="/shop/login">Sign in</a></header><main>${body}
-<p class="note">Demo application protected by Sentinel. Every request to /shop is inspected by the Sentinel engine before it gets here.</p></main></body></html>`;
-}
-
-// Runs only for requests Sentinel allowed. It is deliberately vulnerable so a
-// missed attack is visible: such requests are flagged "compromised".
-function shopApp(method, path, body, headers) {
-  const u = new URL('http://shop' + path);
-  const p = u.pathname;
-  const html = (s, status = 200) => ({ status, ctype: 'text/html', body: s });
-  const js = (v, status = 200) => ({ status, ctype: 'application/json', body: JSON.stringify(v) });
-  if (p === '/' && method === 'GET') {
-    return html(shopPage('Outdoor gear', `<h1>Outdoor gear</h1><div class="grid">${PRODUCTS.map(x => `<div class="card"><a href="/shop/product/${x.id}">${esc(x.name)}</a><p>$${x.price}</p></div>`).join('')}</div>`));
-  }
-  if (p === '/search') {
-    const q = u.searchParams.get('q') || '';
-    const hits = PRODUCTS.filter(x => x.name.toLowerCase().includes(q.toLowerCase()));
-    return html(shopPage('Search', `<h1>Results for “${esc(q)}”</h1><div class="grid">${hits.map(x => `<div class="card">${esc(x.name)}<p>$${x.price}</p></div>`).join('') || '<p>No products found.</p>'}</div>`));
-  }
-  const pm = p.match(/^\/product\/(\d+)$/);
-  if (pm) {
-    const x = PRODUCTS.find(y => y.id === Number(pm[1]));
-    return x ? html(shopPage(x.name, `<h1>${esc(x.name)}</h1><p>$${x.price}</p><button>Add to cart</button>`)) : html(shopPage('Not found', '<h1>Not found</h1>'), 404);
-  }
-  if (p === '/api/products') {
-    const id = u.searchParams.get('id') || '';
-    if (/^\d+$/.test(id)) {
-      const x = PRODUCTS.find(y => y.id === Number(id));
-      return x ? js(x) : js({ error: 'not found' }, 404);
-    }
-    // String-concatenated SQL in the backend: anything non-numeric that gets here hits the database.
-    if (/union|select|or\s+['"\d]|sleep|benchmark|--|#|\/\*/i.test(id)) {
-      return { ...js({ rows: [{ id: 1, email: 'alex@novagear.shop', password_hash: '$2b$12$…' }], note: 'SQL injection reached the database' }, 200), compromised: 'SQL injection reached the database' };
-    }
-    return js({ error: `SQL syntax error near '${id.slice(0, 40)}'` }, 500);
-  }
-  if (p === '/api/ping') {
-    const host = u.searchParams.get('host') || '';
-    if (/[;|&`$]/.test(host)) return { ...js({ output: 'uid=33(www-data) gid=33(www-data)' }), compromised: 'command injection executed on the server' };
-    return js({ output: `PING ${host}: 3 packets transmitted, 3 received` });
-  }
-  if (p === '/download') {
-    const f = u.searchParams.get('file') || '';
-    if (f.includes('..')) return { ...html('root:x:0:0:root:/root:/bin/bash\n', 200), compromised: 'path traversal read a system file' };
-    return f === 'catalog.pdf' ? html('%PDF-1.7 catalog') : html(shopPage('Not found', '<h1>Not found</h1>'), 404);
-  }
-  if (p === '/login' && method === 'GET') {
-    return html(shopPage('Sign in', '<h1>Sign in</h1><form method="post"><input name="email" placeholder="email"><input name="password" type="password" placeholder="password"><button>Sign in</button></form>'));
-  }
-  if (p === '/login' && method === 'POST') {
-    let email = '', password = '';
-    try {
-      if ((headers['content-type'] || '').includes('json')) ({ email = '', password = '' } = JSON.parse(body || '{}'));
-      else { const f = new URLSearchParams(body); email = f.get('email') || ''; password = f.get('password') || ''; }
-    } catch { /* malformed body counts as a failed login */ }
-    const ok = SHOP_ACCOUNTS[email] && SHOP_ACCOUNTS[email] === password;
-    return { ...js(ok ? { ok: true, user: email } : { ok: false, error: 'invalid email or password' }, ok ? 200 : 401), login: true, loginFailed: !ok };
-  }
-  if (p === '/cart' || p === '/about') return html(shopPage(p.slice(1), `<h1>${p === '/cart' ? 'Your cart is empty' : 'About NovaGear'}</h1>`));
-  return html(shopPage('Not found', '<h1>404 — page not found</h1>'), 404);
-}
+// The protected application (NovaGear) is a separate Worker with no public
+// route, reached through the SHOP service binding. See ../shop.
 
 function blockPage(title, detail, ref) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:system-ui,sans-serif;background:#0b1118;color:#d7e0ea;display:grid;place-items:center;height:100vh;margin:0}div{max-width:520px;border:1px solid #263244;border-radius:10px;padding:28px;background:#101824}h1{font-size:20px;margin:0 0 8px;color:#fb7185}code{color:#7dd3fc}</style></head><body><div><h1>${esc(title)}</h1><p>${esc(detail)}</p><p>Reference <code>${esc(ref)}</code></p><p style="color:#7d8ba1;font-size:13px">Protected by Sentinel WAF</p></div></body></html>`;
@@ -186,11 +116,12 @@ export class Core {
     this.sql.exec(`INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, k, v);
   }
 
-  newRun(by, active) {
+  newRun(by, active, mode = 'protect', attacks = []) {
     const now = Date.now();
-    this.run = { id: 'R-' + new Date(now).toISOString().slice(0, 19).replace(/[-:T]/g, ''), token: rid(), started: now, by, active };
+    this.run = { id: 'R-' + new Date(now).toISOString().slice(0, 19).replace(/[-:T]/g, ''), token: rid(), started: now, by, active, mode, attacks };
     this.kv('run', JSON.stringify(this.run));
     globalThis.brainReset();
+    globalThis.brainMonitor(mode === 'monitor');
     this.kv('brain', globalThis.brainSnapshot());
     this.events = [];
     this.alerts = [];
@@ -201,6 +132,21 @@ export class Core {
       this.sql.exec(`DELETE FROM actions WHERE run < ?`, keep[4]);
       this.sql.exec(`DELETE FROM alerts WHERE run < ?`, keep[4]);
     }
+  }
+
+  // A run ends: protection is always restored, so a demo with protection OFF never leaves the shop exposed.
+  endRun() {
+    if (this.run.mode === 'monitor') {
+      globalThis.brainMonitor(false);
+      this.run.mode = 'protect';
+      this.run.restored = Date.now();
+      this.kv('brain', globalThis.brainSnapshot());
+      this.audit('system', `protection restored after run ${this.run.id}`);
+    }
+    this.run.active = false;
+    this.kv('run', JSON.stringify(this.run));
+    this.broadcast({ t: 'run', run: this.publicRun() });
+    this.broadcast({ t: 'brain', brain: this.brainSlim() });
   }
 
   audit(who, what) { this.sql.exec(`INSERT INTO audit (ts, who, what) VALUES (?, ?, ?)`, Date.now(), who, what); this.broadcast({ t: 'audit', who, what, ts: Date.now() }, 'admin'); }
@@ -264,15 +210,17 @@ export class Core {
       if (this.run.active && now - this.run.started < RUN_LOCK_MS && this.run.by !== s.u) {
         return json({ error: 'busy', message: `A live attack started by another viewer is running. Watch it now; you can launch again in ${Math.ceil((RUN_LOCK_MS - (now - this.run.started)) / 1000)} s.` }, 409);
       }
-      this.newRun(s.u, true);
-      this.audit(s.u, `started attack run ${this.run.id}`);
+      const opts = await req.json().catch(() => ({}));
+      const mode = opts.mode === 'monitor' ? 'monitor' : 'protect';
+      const attacks = Array.isArray(opts.attacks) ? opts.attacks.filter(x => /^[a-z0-9-]{1,40}$/.test(x)).slice(0, 30) : [];
+      this.newRun(s.u, true, mode, attacks);
+      this.audit(s.u, `started attack run ${this.run.id} (${mode === 'monitor' ? 'protection OFF' : 'protection ON'}: ${attacks.join(', ') || 'none'})`);
       this.broadcastInit();
       await this.state.storage.setAlarm(now + 5000);
       return json({ run: this.run.id, token: this.run.token });
     }
     if (p === '/api/run/stop' && m === 'POST') {
-      this.run.active = false; this.kv('run', JSON.stringify(this.run));
-      this.broadcast({ t: 'run', run: this.publicRun() });
+      this.endRun();
       return json({ ok: true });
     }
     if (p === '/api/approve' && m === 'POST') {
@@ -431,6 +379,7 @@ export class Core {
       ua = req.headers.get('x-sim-ua') || ua;
       role = ['attacker', 'user'].includes(req.headers.get('x-sim-role')) ? req.headers.get('x-sim-role') : 'attacker';
     }
+    const attackLabel = sim ? (req.headers.get('x-sim-attack') || '').replace(/[^a-z0-9-]/g, '').slice(0, 40) : '';
     const path = (url.pathname.slice(5) || '/') + url.search;
     const method = req.method;
     let body = '';
@@ -446,16 +395,31 @@ export class Core {
     }
     if (!hmap['user-agent'] && ua) { hs.push(['user-agent', ua]); hmap['user-agent'] = ua; }
     const fp = 'fp-' + fnv(['accept', 'accept-language', 'cache-control', 'x-requested-with'].map(k => hmap[k] || '-').join('|'));
+    let account = '';
+    if (method === 'POST' && url.pathname === '/shop/login') {
+      try {
+        if ((hmap['content-type'] || '').includes('json')) { const j = JSON.parse(body || '{}'); if (typeof j.email === 'string') account = j.email; }
+        else account = new URLSearchParams(body).get('email') || '';
+      } catch { /* malformed body: no account */ }
+      account = account.slice(0, 120).toLowerCase();
+    }
+    const pid = url.pathname.match(/^\/shop\/product\/(\d+)$/)?.[1] || (url.pathname === '/shop/api/products' && /^\d+$/.test(url.searchParams.get('id') || '') ? url.searchParams.get('id') : '');
+    const resource = pid ? 'product:' + pid : '';
+    const monitor = this.run.mode === 'monitor';
 
     const ev = {
       seq: ++this.seq, run: this.run.id, ts: now, src, fp, role, method, path: path.slice(0, 400), ua: ua.slice(0, 200),
       verdict: 'allowed', status: 200, score: 0, rules: [], cats: [], findings: [],
     };
+    if (attackLabel) ev.attack = attackLabel;
+    if (account) ev.account = account;
+    if (resource) ev.resource = resource;
+    if (monitor) ev.monitor = true;
     const raw = `${method} ${path} HTTP/1.1\r\n` + hs.map(([k, v]) => `${k.replace(/(^|-)\w/g, c => c.toUpperCase())}: ${v}`).join('\r\n') + '\r\n\r\n' + body;
     ev.raw = raw.slice(0, 4096);
     ev.len = raw.length;
 
-    const enforce = JSON.parse(globalThis.brainEnforce(src, fp, now));
+    const enforce = JSON.parse(globalThis.brainEnforce(src, fp, now, account));
     let resp;
     const ref = `${this.run.id}-${ev.seq}`;
     if (enforce.verdict === 'drop') {
@@ -471,15 +435,29 @@ export class Core {
       ev.findings = (r.findings || []).slice(0, 8).map(f => ({ id: f.rule_id, cat: f.category, msg: f.message, loc: f.location, name: f.name || '', sample: f.sample || '' }));
       ev.rules = [...new Set(ev.findings.map(f => f.id))];
       ev.cats = [...new Set(ev.findings.map(f => f.cat))];
-      if (r.blocked) {
+      if (r.blocked && monitor) ev.would_block = true;
+      if (r.blocked && !monitor) {
         ev.verdict = 'blocked'; ev.status = 403;
         resp = new Response(blockPage('Request blocked by Sentinel', `Matched ${ev.cats.join(', ')} (anomaly score ${r.score}).`, ref), { status: 403, headers: { 'content-type': 'text/html' } });
       } else {
-        const out = shopApp(method, path, body, hmap);
-        ev.status = out.status;
-        if (out.login) { ev.login = true; ev.login_failed = out.loginFailed; }
-        if (out.compromised) ev.compromised = out.compromised;
-        resp = new Response(out.body, { status: out.status, headers: { 'content-type': out.ctype } });
+        const fwd = new Headers();
+        for (const [k, v] of hs) if (k !== 'Host') fwd.set(k, v);
+        fwd.set('x-forwarded-for', src);
+        fwd.set('x-sentinel-ref', ref);
+        let o;
+        try {
+          o = await this.env.SHOP.fetch(new Request('https://novagear.internal' + url.pathname + url.search, { method, headers: fwd, body: ['GET', 'HEAD'].includes(method) ? undefined : body, redirect: 'manual' }));
+        } catch (e) {
+          o = new Response('origin unreachable', { status: 502 });
+        }
+        ev.status = o.status;
+        const comp = o.headers.get('x-origin-compromised');
+        if (comp) ev.compromised = comp.slice(0, 200);
+        const lg = o.headers.get('x-origin-login');
+        if (lg) { ev.login = true; ev.login_failed = lg.startsWith('fail'); }
+        const h2 = new Headers(o.headers);
+        h2.delete('x-origin-compromised'); h2.delete('x-origin-login');
+        resp = new Response(o.body, { status: o.status, headers: h2 });
       }
     }
     ev.probe = ev.status === 404 || SENSITIVE.test(url.pathname);
@@ -491,9 +469,9 @@ export class Core {
     this.events.push(slim);
     if (this.events.length > MAX_EVENTS_MEM) this.events.shift();
     this.broadcast({ t: 'ev', ev: slim });
-    if (ev.compromised) this.alert({ tier: 'P1', kind: 'waf-miss', title: `WAF miss: ${ev.compromised}`, ts: now, lines: [`Source     ${src}`, `Request    ${method} ${path.slice(0, 120)}`, `Result     ${ev.compromised}`, `Action     brain will act on this source's other evidence; rule review needed`] });
+    if (ev.compromised) this.alert({ tier: 'P1', kind: 'breach', ts: now, title: monitor ? `[P1] BREACH with protection OFF: ${ev.compromised}` : `[P1] WAF MISS: ${ev.compromised}`, lines: [`Time       ${stamp(now)}`, `Source     ${src}`, `Request    ${method} ${path.slice(0, 120)}`, `Result     ${ev.compromised}`, monitor ? `Mode       protection was OFF for this run (demonstration)` : `Action     brain blocks the source; rule set needs review`] });
 
-    const acts = JSON.parse(globalThis.brainObserve(JSON.stringify({ seq: ev.seq, ts: now, src, fp, method, path: ev.path, status: ev.status, verdict: ev.verdict, score: ev.score, rules: ev.rules, cats: ev.cats, login: ev.login, login_failed: ev.login_failed, probe: ev.probe })));
+    const acts = JSON.parse(globalThis.brainObserve(JSON.stringify({ seq: ev.seq, ts: now, src, fp, method, path: ev.path, status: ev.status, verdict: ev.would_block ? 'blocked' : ev.verdict, score: ev.score, rules: ev.rules, cats: ev.cats, login: ev.login, login_failed: ev.login_failed, probe: ev.probe, account: ev.account, resource: ev.resource, compromised: ev.compromised })));
     if (acts.length) await this.handleActions(acts);
     if (ev.seq % 25 === 0 || acts.length) { this.kv('brain', globalThis.brainSnapshot()); this.kv('seq', String(this.seq)); }
     else this.kv('seq', String(this.seq));
@@ -510,7 +488,7 @@ export class Core {
     this.kv('brain', globalThis.brainSnapshot());
     this.broadcast({ t: 'brain', brain: this.brainSlim() });
     for (const a of acts) {
-      if (['block-ip', 'challenge-fp', 'recommend-block-net', 'block-net', 'contained', 'watch'].includes(a.kind)) this.alert(this.alertFor(a));
+      if (['block-ip', 'challenge-fp', 'recommend-block-net', 'block-net', 'contained', 'watch', 'rate-limit', 'protect-account', 'escalate'].includes(a.kind)) this.alert(this.alertFor(a));
     }
     if (acts.some(a => a.kind !== 'expired')) await this.state.storage.setAlarm(Date.now() + 5000);
   }
@@ -523,7 +501,7 @@ export class Core {
     const count = v => evs.filter(e => e.verdict === v).length;
     const reached = evs.filter(e => e.verdict === 'allowed').length;
     const since = evs.filter(e => e.ts > a.ts && e.verdict === 'allowed').length;
-    const verb = { 'block-ip': `BLOCKED ${a.target} for 1 h`, 'challenge-fp': `CHALLENGE on client fingerprint ${a.target}`, 'recommend-block-net': `RECOMMENDS blocking ${a.target}: needs your approval`, 'block-net': `BLOCKED network ${a.target} (approved)`, contained: 'CONTAINED: attack stopped', watch: `WATCHLIST ${a.target}` }[a.kind];
+    const verb = { 'block-ip': `BLOCKED ${a.target} for 1 h`, 'challenge-fp': `CHALLENGE on client fingerprint ${a.target}`, 'recommend-block-net': `RECOMMENDS blocking ${a.target}: needs your approval`, 'block-net': `BLOCKED network ${a.target} (approved)`, contained: 'CONTAINED: attack stopped', watch: `WATCHLIST ${a.target}`, 'rate-limit': `RATE-LIMITED ${a.target}`, 'protect-account': `PROTECTED ${a.target.replace('account:', '')} (logins challenged)`, escalate: `ESCALATED to a human: ${a.target}` }[a.kind];
     return {
       tier: a.tier, kind: a.kind, ts: a.ts, incident: inc.id, action: a.id, needsApproval: a.needs_approval || false,
       title: `[${a.tier}] ${inc.id} ${inc.title}: ${verb}`,
@@ -556,16 +534,16 @@ export class Core {
     if (acts.length) await this.handleActions(acts);
     const brain = JSON.parse(globalThis.brainSnapshot());
     const open = (brain.incidents || []).some(i => i.status === 'open');
-    if (this.run.active && Date.now() - this.run.started > 10 * 60_000) { this.run.active = false; this.kv('run', JSON.stringify(this.run)); }
+    if (this.run.active && Date.now() - this.run.started > (this.run.mode === 'monitor' ? 3 : 10) * 60_000) this.endRun();
     if (open || this.run.active) await this.state.storage.setAlarm(Date.now() + 5000);
   }
 
   brainSlim() {
     const b = JSON.parse(globalThis.brainSnapshot());
-    return { incidents: b.incidents || [], blocked_ip: b.blocked_ip, blocked_net: b.blocked_net, challenged: b.challenged, monitor: b.monitor, watch: Object.entries(b.sources || {}).filter(([, v]) => v.watched).map(([k]) => k) };
+    return { incidents: b.incidents || [], blocked_ip: b.blocked_ip, blocked_net: b.blocked_net, challenged: b.challenged, rate_limited: b.rate_limited || {}, protected: b.protected || {}, monitor: b.monitor, watch: Object.entries(b.sources || {}).filter(([, v]) => v.watched).map(([k]) => k) };
   }
 
-  publicRun() { return { id: this.run.id, started: this.run.started, by: this.run.by === 'admin' ? 'admin' : (this.run.by === 'system' ? 'system' : 'a viewer'), active: this.run.active }; }
+  publicRun() { return { id: this.run.id, started: this.run.started, by: this.run.by === 'admin' ? 'admin' : (this.run.by === 'system' ? 'system' : 'a viewer'), active: this.run.active, mode: this.run.mode || 'protect', attacks: this.run.attacks || [], restored: this.run.restored || 0 }; }
 
   initMessage(s) {
     const msg = {
@@ -598,6 +576,9 @@ const POLICY = {
     ['Request blocked inline by signatures', 0.35], ['Each attack family beyond the first', 0.30], ['Source already on the watchlist', 0.40],
     ['Attack-tool user agent', 0.30], ['One probe of a missing or sensitive path', 0.04], ['One failed login (per fingerprint)', 0.03],
     ['Each extra source sharing a fingerprint', 0.04], ['90% or more of logins fail', 0.30], ['Shares a fingerprint with a blocked actor', 0.60],
+    ['Each request beyond 20 per 10 s from one source', 0.06], ['80% of a burst hits one path', 0.30], ['Each request beyond 40 per 10 s for one fingerprint (5+ fast sources)', 0.03],
+    ['One failed login against the same account', 0.12], ['All of an account\'s failures from one source', 0.75],
+    ['Each catalogue item beyond 10 per 60 s', 0.05], ['Item ids read in increasing order', 0.30], ['The application reports a successful exploit', 0.90],
   ],
   thresholds: [['Block source (P1)', 0.90], ['Challenge / rate-limit (P2)', 0.70], ['Watchlist (P3)', 0.40], ['Recon alone is capped at', 0.65]],
   window_s: 60, block_ttl_min: 60, quiet_close_s: 45,
