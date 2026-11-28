@@ -2,22 +2,61 @@
 
 ![ci](https://github.com/Ashel7577/sentinel-waf/actions/workflows/ci.yml/badge.svg)
 
-## Live demo: watch it stop an attack
+## Live demo: attack it, then watch it defend itself
 
-**Console:** https://sentinel-soc.natziai.workers.dev · sign in with `demo` / `sentinel-demo` and press **Launch attack**.
+**Console:** https://sentinel-soc.natziai.workers.dev · sign in with `demo` / `sentinel-demo`, open the **Attack lab**, pick attacks, choose **protection ON or OFF**, and launch.
 
-![Live attack in progress](docs/v1/02-live-mid-attack.png)
+### The attack lab (v1.1)
 
-The console sits in front of a deliberately vulnerable demo shop (`/shop`). Pressing **Launch attack** sends a four-stage attack and eight real-user sessions as real HTTP requests. Every request passes through Sentinel's Go engine, compiled to WebAssembly and running in a Cloudflare Worker. Sentinel's **autonomous response brain** (`internal/brain`, also Go) correlates the verdicts, scores its confidence, and blocks, challenges or escalates without a human. Each decision reaches the SOC head's alert feed within the same second.
+The target is **NovaGear**, a small shop that runs as its own Cloudflare Worker with **no public address**. Sentinel reaches it over a private service binding, the way a WAF sits in front of an origin. The shop is vulnerable on purpose and reports when an attack actually succeeds, so the console can tell "blocked" from "got through and worked".
 
-You can attack it yourself too. Your request shows up live in the console:
+The lab has 18 attacks with real payloads, each mapped to OWASP, MITRE ATT&CK and the tool it imitates:
+
+| Group | Attacks |
+|---|---|
+| Recon | Nikto / dirsearch path scan |
+| Injection | SQL injection (sqlmap), reflected and stored XSS (Dalfox), OS command injection (commix), path traversal (dotdotpwn), SSRF (SSRFmap), SSTI (tplmap), XXE, NoSQL injection, web-shell upload, open redirect |
+| Known CVE | Log4Shell, including obfuscated JNDI forms |
+| Account attacks | Hydra brute force on one account, credential stuffing from 32 addresses |
+| Bots & availability | HTTP flood, botnet DDoS, catalogue scraping |
+
+Measured with the same lab against the edge (`wrangler dev`, real timing):
+
+| Attack | Protection OFF | Protection ON |
+|---|---|---|
+| SQL injection | 18 of 21 requests breached the shop | 0 breached; source blocked at confidence 0.919 |
+| OS command injection | 11 of 12 breached | 0 |
+| Path traversal | 11 of 12 breached | 0 |
+| Hydra brute force | admin account taken over at attempt 45 | account protected after 10 failures, source blocked; attempt 45 never arrives |
+| Real shoppers | 0 blocked | 0 blocked |
+
+The lab also found real gaps, which were fixed and turned into tests:
+
+- **SSRF:** `http://127.0.0.1:8080/admin` got through, which led to new rule 9021.
+- **Botnet DDoS and scraping:** both were missed at first; the brain's thresholds were tuned from the measured rates.
+- **Monitor-only mode:** a bug made the brain repeat its decision on every request; fixed.
+
+One gap remains and is shown openly in the console: **open redirect has no signature yet**. CI runs every attack against the Worker on each push.
+
+### The SOC toolset
+
+Every tool reads the same event log as the dashboard:
+
+- **Investigate:** a Wireshark-style protocol analyser with pcapng export, traffic statistics (protocol hierarchy, conversations, endpoints, IO graph, expert info), Zeek-format `http.log` / `conn.log` / `notice.log`, threat hunting, and a CyberChef-style decoder.
+- **Detection & intel:** the engine's 60-rule catalogue, the brain's detections as **Sigma** rules, a rule lab, MITRE ATT&CK coverage, and IOCs exported as CSV or **STIX 2.1** (MISP, OpenCTI).
+- **Response:** an autonomous brain with guardrails, tiered P1–P4 alerts (console, desktop, Telegram), and TheHive-style **cases** opened automatically per incident.
+- **Platform:** a security-architecture page with a NIST CSF 2.0 controls matrix that lists its gaps, plus a resources page of verified open-source tools.
+
+You can attack it yourself too. Your requests use your real IP and show up live in the attack lab's terminal:
 
 ```bash
 curl -i "https://sentinel-soc.natziai.workers.dev/shop/api/products?id=1%27%20OR%20%271%27=%271"   # 403, blocked by the engine
 curl -i "https://sentinel-soc.natziai.workers.dev/shop/api/products?id=3"                          # 200, allowed
 ```
 
-### One recorded run (R-20261129034750)
+![Attack lab](docs/v1/02-live-mid-attack.png)
+
+### Earlier recorded run (v1.0, fixed four-stage plan, R-20261129034750)
 
 Every number below was counted from that run's event log, which is published next to the report: [`events.jsonl`](docs/v1/run-R-20261129034750.events.jsonl), [`pcapng`](docs/v1/run-R-20261129034750.pcapng), [PDF report](docs/v1/Sentinel-Live-Attack-Report.pdf).
 
