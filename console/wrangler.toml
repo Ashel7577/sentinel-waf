@@ -19,3 +19,7 @@ new_sqlite_classes = ["Core"]
 type = "CompiledWasm"
 globs = ["**/*.wasm"]
 fallthrough = true
+
+[[services]]
+binding = "SHOP"
+service = "novagear-shop"
