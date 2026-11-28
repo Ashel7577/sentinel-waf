@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel · Request access</title>
+<link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="auth">
+  <section class="auth-hero" style="background-image:url('/img/analyser-patch.jpg')">
+    <div class="brand"><img src="/assets/logo.svg" width="34" height="34" alt=""><div>Sentinel<small>Plans &amp; downloads</small></div></div>
+    <div class="hero-copy">
+      <h1>Get <span>Sentinel</span> for your site or app.</h1>
+      <p>Free: the sensor and report CLI. Pro: the packet-capture agent, rule packs, threat-intel feeds, your own console and Telegram alerts. Enterprise: several sites, custom rules and onboarding. Requests are reviewed by the administrator.</p>
+    </div>
+    <div class="hero-foot"><span class="credit">Photo: Unsplash (Unsplash License)</span></div>
+  </section>
+  <section class="auth-side">
+    <form class="card" id="f">
+      <h2>Request access</h2>
+      <p class="sub">We reply by email once the request is reviewed.</p>
+      <div class="err" id="err"></div>
+      <div class="field"><label>Name</label><div class="input plain"><input id="n" required maxlength="80"></div></div>
+      <div class="field"><label>Work email</label><div class="input plain"><input id="e" type="email" required maxlength="120"></div></div>
+      <div class="field"><label>Organisation</label><div class="input plain"><input id="o" maxlength="120"></div></div>
+      <div class="field"><label>Plan</label><div class="input plain"><select id="t"><option value="pro">Pro</option><option value="enterprise">Enterprise</option><option value="free">Free</option></select></div></div>
+      <div class="field"><label>What will you protect?</label><textarea class="in" id="u" rows="3" maxlength="600"></textarea></div>
+      <button class="btn primary block" id="go">Send request</button>
+      <div class="card-foot"><a href="/">← Back to sign-in</a><span></span></div>
+    </form>
+  </section>
+</div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search).get('tier'); if (q) $('t').value = q;
+$('f').onsubmit = async ev => {
+  ev.preventDefault(); $('go').disabled = true;
+  const r = await fetch('/api/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: $('n').value, email: $('e').value, org: $('o').value, tier: $('t').value, usecase: $('u').value }) });
+  if (r.ok) { $('f').innerHTML = '<h2>Request received</h2><p class="sub">The administrator has it now. You will hear back by email.</p><a class="btn" href="/">Back to sign-in</a>'; return; }
+  $('err').textContent = (await r.json()).error; $('err').style.display = 'block'; $('go').disabled = false;
+};
+</script>
+</body>
+</html>

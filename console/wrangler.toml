@@ -1,0 +1,21 @@
+name = "sentinel-soc"
+main = "src/worker.js"
+compatibility_date = "2025-03-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "404-page"
+
+[[durable_objects.bindings]]
+name = "CORE"
+class_name = "Core"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Core"]
+
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = true

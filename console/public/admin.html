@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel · Administration</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div id="login" class="auth" style="display:none">
+  <section class="auth-hero" style="background-image:url('/img/admin-circuit.jpg')">
+    <div class="brand"><img src="/assets/logo.svg" width="34" height="34" alt=""><div>Sentinel<small>Administration</small></div></div>
+    <div class="hero-copy">
+      <h1>Owner <span>control plane</span>.</h1>
+      <p>Approve subscribers and downloads, switch the brain between autonomous and monitor-only, reset the live demo and read the audit trail.</p>
+      <div class="hero-points">
+        <div><i>⌁</i><span><b>Separate portal</b>Admin sessions never come from the analyst login</span></div>
+        <div><i>⌁</i><span><b>Hashed credentials</b>PBKDF2-SHA256, 100,000 rounds, stored as a Cloudflare secret</span></div>
+        <div><i>⌁</i><span><b>Rate-limited</b>5 attempts per 15 minutes per address</span></div>
+        <div><i>⌁</i><span><b>Audited</b>Every sign-in and change is logged</span></div>
+      </div>
+    </div>
+    <div class="hero-foot"><span class="credit">Photo: Unsplash (Unsplash License)</span></div>
+  </section>
+  <section class="auth-side">
+    <form class="card" id="f">
+      <h2>Administrator sign-in</h2>
+      <p class="sub">Restricted to the platform owner.</p>
+      <div class="err" id="err"></div>
+      <div class="field"><label for="u">Username</label><div class="input"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><input id="u" autocomplete="username" required placeholder="admin"></div></div>
+      <div class="field"><label for="p">Password</label><div class="input"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><input id="p" type="password" autocomplete="current-password" required><button type="button" class="eye" id="eye">Show</button></div></div>
+      <button class="btn primary block" id="go">Sign in as administrator</button>
+      <div class="card-foot"><a href="/">← Analyst console</a><span>Audited session</span></div>
+    </form>
+  </section>
+</div>
+
+<div id="app" class="shell" style="display:none">
+  <aside class="side">
+    <div class="brand"><img src="/assets/logo.svg" width="30" height="30" alt=""><div>Sentinel<small>Administration</small></div></div>
+    <nav class="nav">
+      <div class="nav-h">Manage</div>
+      <a href="#ov" class="on">Overview</a><a href="#req">Access requests</a><a href="#users">Users &amp; plans</a><a href="#brainctl">Brain control</a><a href="#audit">Audit log</a>
+      <div class="nav-h">Go to</div><a href="/app.html">SOC console</a>
+    </nav>
+    <div class="side-foot">Signed in as <b>admin</b><br><a href="#" id="out">Sign out</a></div>
+  </aside>
+  <div class="main">
+    <div class="top"><h1>Administration</h1><div class="grow"></div><span class="chip" id="c-run"></span><span class="chip" id="c-tg"></span></div>
+    <div class="view">
+      <div class="grid g4" id="ov"></div>
+      <div class="panel" style="margin-top:16px" id="req"><header><h3>Access and download requests</h3></header><div class="scroll"><table class="t"><thead><tr><th>#</th><th>Received</th><th>Name</th><th>Email</th><th>Organisation</th><th>Plan</th><th>Use case</th><th>Status</th><th></th></tr></thead><tbody id="reqs"></tbody></table></div></div>
+      <div class="grid g2" style="margin-top:16px">
+        <div class="panel" id="users"><header><h3>Users and plans</h3></header><table class="t"><thead><tr><th>User</th><th>Plan</th><th>Organisation</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody id="ulist"></tbody></table>
+          <form class="pad" id="uf" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid var(--line)">
+            <div class="input plain"><input id="nu" placeholder="username or email" required></div>
+            <div class="input plain"><input id="np" placeholder="initial password (10+ chars)" required minlength="10"></div>
+            <div class="input plain"><select id="nt"><option value="pro">Pro</option><option value="enterprise">Enterprise</option><option value="free">Free</option></select></div>
+            <div class="input plain"><input id="no" placeholder="organisation"></div>
+            <button class="btn primary" style="grid-column:1/-1">Create or update user</button>
+          </form>
+        </div>
+        <div class="panel" id="brainctl"><header><h3>Brain and demo control</h3></header><div class="pad">
+          <div class="kv2" id="bk"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
+            <button class="btn" id="mon">Switch to monitor-only</button>
+            <button class="btn danger" id="reset">Reset live demo</button>
+          </div>
+          <p class="faint" style="font-size:12px">Monitor-only: the brain still decides and alerts, but enforces nothing. Reset starts a fresh run for every viewer.</p>
+          <h4 style="margin:18px 0 6px">Telegram alerts</h4>
+          <p class="muted" style="font-size:12.5px;margin:0">Set <code>TG_TOKEN</code> and <code>TG_CHAT</code> as Worker secrets (<code>wrangler secret put TG_TOKEN</code>). P1 and P2 alerts then reach your phone in real time.</p>
+        </div></div>
+      </div>
+      <div class="panel" style="margin-top:16px" id="audit"><header><h3>Audit log</h3></header><div class="scroll" style="max-height:420px"><table class="t"><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th></tr></thead><tbody id="aud"></tbody></table></div></div>
+    </div>
+  </div>
+</div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ts = n => new Date(n).toISOString().slice(0, 19).replace('T', ' ');
+const post = (p, b) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b), credentials: 'same-origin' });
+$('eye').onclick = () => { const p = $('p'); p.type = p.type === 'password' ? 'text' : 'password'; $('eye').textContent = p.type === 'password' ? 'Show' : 'Hide'; };
+$('f').onsubmit = async e => {
+  e.preventDefault(); $('go').disabled = true; $('err').style.display = 'none';
+  const r = await post('/api/login', { user: $('u').value, pass: $('p').value, portal: 'admin' });
+  if (r.ok) return boot();
+  $('err').textContent = (await r.json()).error; $('err').style.display = 'block'; $('go').disabled = false;
+};
+$('out').onclick = async e => { e.preventDefault(); await fetch('/api/logout'); location.reload(); };
+let mon = false;
+$('mon').onclick = async () => { await post('/api/admin/monitor', { on: !mon }); load(); };
+$('reset').onclick = async () => { if (confirm('Start a fresh demo run for every viewer?')) { await post('/api/admin/reset', {}); load(); } };
+$('uf').onsubmit = async e => {
+  e.preventDefault();
+  const r = await post('/api/admin/user', { user: $('nu').value, pass: $('np').value, tier: $('nt').value, org: $('no').value });
+  if (!r.ok) return alert((await r.json()).error);
+  $('uf').reset(); load();
+};
+document.addEventListener('click', async e => {
+  const a = e.target.closest('[data-req]'); if (a) { await post('/api/admin/request', { id: a.dataset.req, status: a.dataset.s }); load(); }
+  const u = e.target.closest('[data-user]'); if (u) { await post('/api/admin/user/active', { user: u.dataset.user, active: u.dataset.a === '1' }); load(); }
+});
+async function load() {
+  const r = await fetch('/api/admin/overview', { credentials: 'same-origin' });
+  if (!r.ok) { $('app').style.display = 'none'; $('login').style.display = ''; return; }
+  const d = await r.json();
+  mon = d.brain.monitor;
+  const pending = d.requests.filter(x => x.status === 'pending').length;
+  const ev = d.runs.reduce((n, x) => n + x.n, 0);
+  $('ov').innerHTML = `
+    <div class="panel kpi acc"><div class="l">Pending requests</div><div class="v">${pending}</div><div class="s">${d.requests.length} total</div></div>
+    <div class="panel kpi"><div class="l">Subscribers</div><div class="v">${d.users.filter(u => u.active).length}</div><div class="s">${d.users.length} accounts</div></div>
+    <div class="panel kpi"><div class="l">Events stored (last 5 runs)</div><div class="v">${ev.toLocaleString()}</div><div class="s">${d.runs.length} runs</div></div>
+    <div class="panel kpi ${mon ? 'amber' : 'good'}"><div class="l">Brain mode</div><div class="v" style="font-size:22px">${mon ? 'Monitor-only' : 'Autonomous'}</div><div class="s">${(d.brain.actions || []).length} decisions this run</div></div>`;
+  $('c-run').innerHTML = `run <b>${esc(d.run.id)}</b>`;
+  $('c-tg').innerHTML = d.telegram ? '<span class="pill ok">Telegram on</span>' : '<span class="pill mute">Telegram not set</span>';
+  $('reqs').innerHTML = d.requests.map(x => `<tr><td class="mono">${x.id}</td><td class="mono">${ts(x.ts)}</td><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.org)}</td><td>${esc(x.tier)}</td><td class="muted trunc" title="${esc(x.usecase)}">${esc(x.usecase)}</td><td><span class="pill ${x.status === 'pending' ? 'warn' : x.status === 'approved' ? 'ok' : 'mute'}">${x.status}</span></td><td>${x.status === 'pending' ? `<button class="btn small primary" data-req="${x.id}" data-s="approved">Approve</button> <button class="btn small" data-req="${x.id}" data-s="declined">Decline</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No requests yet. The public form is at /request.html.</td></tr>';
+  $('ulist').innerHTML = d.users.map(u => `<tr><td class="mono">${esc(u.u)}</td><td>${esc(u.tier)}</td><td>${esc(u.org)}</td><td class="mono faint">${ts(u.created).slice(0, 10)}</td><td><span class="pill ${u.active ? 'ok' : 'mute'}">${u.active ? 'active' : 'revoked'}</span></td><td><button class="btn small" data-user="${esc(u.u)}" data-a="${u.active ? 0 : 1}">${u.active ? 'Revoke' : 'Restore'}</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">No subscribers yet.</td></tr>';
+  $('bk').innerHTML = `<div>Mode</div><div>${mon ? '<span class="pill warn">monitor-only</span>' : '<span class="pill ok">autonomous</span>'}</div><div>Engine</div><div>${esc(d.engine.version)} · ${d.engine.rules} extended rules</div><div>Incidents</div><div>${(d.brain.incidents || []).length} this run</div><div>Enforced now</div><div>${Object.keys(d.brain.blocked_ip || {}).length} IPs · ${Object.keys(d.brain.blocked_net || {}).length} networks · ${Object.keys(d.brain.challenged || {}).length} fingerprints</div>`;
+  $('mon').textContent = mon ? 'Switch to autonomous' : 'Switch to monitor-only';
+  $('aud').innerHTML = d.audit.map(a => `<tr><td class="mono">${ts(a.ts)}</td><td>${esc(a.who)}</td><td>${esc(a.what)}</td></tr>`).join('');
+}
+async function boot() {
+  const me = await fetch('/api/me', { credentials: 'same-origin' });
+  const j = me.ok ? await me.json() : null;
+  if (j && j.role === 'admin') { $('login').style.display = 'none'; $('app').style.display = ''; load(); setInterval(load, 5000); }
+  else { $('login').style.display = ''; $('app').style.display = 'none'; }
+}
+boot();
+</script>
+</body>
+</html>

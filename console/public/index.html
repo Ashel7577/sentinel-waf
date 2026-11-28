@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel SOC · Sign in</title>
+<meta name="description" content="Sentinel: autonomous web application firewall and SOC console.">
+<link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="auth">
+  <section class="auth-hero" style="background-image:url('/img/login-racks.jpg')">
+    <div class="brand">
+      <img src="/assets/logo.svg" width="34" height="34" alt="">
+      <div>Sentinel<small>Autonomous WAF · SOC</small></div>
+    </div>
+    <div class="hero-copy">
+      <h1>Detects the attack, <span>decides</span>, and stops it before your analysts finish reading the alert.</h1>
+      <p>A real web application firewall engine at the edge, an autonomous response brain that acts within guardrails, and a SOC console where every number is counted from the event log.</p>
+      <div class="hero-points">
+        <div><i>01</i><span><b>Layered detection</b>SQLi tokenizer, XSS, traversal, command injection, 20 extended signatures, dual-parse checks</span></div>
+        <div><i>02</i><span><b>Autonomous brain</b>Correlates, scores confidence, blocks or challenges, verifies, and closes</span></div>
+        <div><i>03</i><span><b>Real-time SOC alerts</b>Tiered P1–P4 alerts with evidence, pushed the moment a decision is made</span></div>
+        <div><i>04</i><span><b>Built-in tools</b>Protocol analyser with pcapng export, threat hunt, rule lab, evidence export</span></div>
+      </div>
+    </div>
+    <div class="hero-foot">
+      <span id="status"><span class="dot off"></span>Checking edge…</span>
+      <span class="credit">Photo: Unsplash (Unsplash License)</span>
+    </div>
+  </section>
+  <section class="auth-side">
+    <form class="card" id="f" autocomplete="on">
+      <h2>Sign in to the console</h2>
+      <p class="sub">Analyst access to the live Sentinel deployment.</p>
+      <div class="err" id="err"></div>
+      <div class="field">
+        <label for="u">Username</label>
+        <div class="input">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+          <input id="u" name="username" autocomplete="username" required placeholder="username">
+        </div>
+      </div>
+      <div class="field">
+        <label for="p">Password</label>
+        <div class="input">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <input id="p" name="password" type="password" autocomplete="current-password" required placeholder="password">
+          <button type="button" class="eye" id="eye">Show</button>
+        </div>
+      </div>
+      <button class="btn primary block" id="go">Sign in</button>
+      <div class="demo-box">
+        <b>Interview demo access</b><br>
+        Username <code>demo</code> · Password <code>sentinel-demo</code><br>
+        <button type="button" class="btn small" id="fill" style="margin-top:10px">Use demo account</button>
+      </div>
+      <div class="card-foot"><a href="/request.html">Request Pro access</a><a href="/admin.html">Administrator sign-in</a></div>
+    </form>
+  </section>
+</div>
+<script type="module">
+const $ = id => document.getElementById(id);
+$('eye').onclick = () => { const p = $('p'); p.type = p.type === 'password' ? 'text' : 'password'; $('eye').textContent = p.type === 'password' ? 'Show' : 'Hide'; };
+$('fill').onclick = () => { $('u').value = 'demo'; $('p').value = 'sentinel-demo'; $('go').focus(); };
+fetch('/api/me', { credentials: 'same-origin' }).then(r => { if (r.ok) location.replace('/app.html'); });
+fetch('/api/health').then(r => r.json()).then(h => {
+  $('status').innerHTML = `<span class="dot"></span>Edge online · engine ${h.engine.version} · ${h.engine.rules} extended rules`;
+}).catch(() => { $('status').innerHTML = '<span class="dot off"></span>Edge unreachable'; });
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  $('go').disabled = true; $('err').style.display = 'none';
+  try {
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: $('u').value, pass: $('p').value }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Sign-in failed');
+    location.replace('/app.html');
+  } catch (x) { $('err').textContent = x.message; $('err').style.display = 'block'; $('go').disabled = false; }
+};
+</script>
+</body>
+</html>
