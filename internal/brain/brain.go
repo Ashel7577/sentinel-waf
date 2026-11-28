@@ -66,6 +66,9 @@ type Event struct {
 	Login       bool     `json:"login,omitempty"`        // a login attempt
 	LoginFailed bool     `json:"login_failed,omitempty"` // and it failed
 	Probe       bool     `json:"probe,omitempty"`        // 404 or sensitive-path probe
+	Account     string   `json:"account,omitempty"`      // login target account
+	Resource    string   `json:"resource,omitempty"`     // catalogue item read, e.g. product:12
+	Compromised string   `json:"compromised,omitempty"`  // the application reported a successful exploit
 }
 
 // Action is one decision.
@@ -130,6 +133,12 @@ type State struct {
 	NextAction int                `json:"next_action"`
 	NextInc    int                `json:"next_inc"`
 	Monitor    bool               `json:"monitor"` // monitor-only: decide, never enforce
+
+	Behaviour   map[string]*behaviour `json:"behaviour,omitempty"`
+	FPFlood     map[string]*fpFlood   `json:"fp_flood,omitempty"`
+	Accounts    map[string]*account   `json:"accounts,omitempty"`
+	RateLimited map[string]int64      `json:"rate_limited"` // ip -> expiry
+	Protected   map[string]int64      `json:"protected"`    // account -> expiry
 }
 
 // Brain is not safe for concurrent use; the caller serialises access.
@@ -141,12 +150,20 @@ func New() *Brain {
 		Sources: map[string]*source{}, FPs: map[string]*fprint{},
 		BlockedIP: map[string]int64{}, BlockedNet: map[string]int64{},
 		Challenged: map[string]int64{}, HostileFP: map[string]string{},
+		Behaviour: map[string]*behaviour{}, FPFlood: map[string]*fpFlood{}, Accounts: map[string]*account{},
+		RateLimited: map[string]int64{}, Protected: map[string]int64{},
 		NextAction: 1, NextInc: 1,
 	}}
 }
 
 // Enforce is called before inspection. It returns "drop", "challenge" or "".
 func (b *Brain) Enforce(src, fp string, now int64) (string, string) {
+	return b.EnforceRequest(src, fp, "", now)
+}
+
+// EnforceRequest is Enforce with the login account (empty when not a login).
+func (b *Brain) EnforceRequest(src, fp, acct string, now int64) (string, string) {
+	b.ensureBehaviour()
 	if b.S.Monitor || b.allowlisted(src) {
 		return "", ""
 	}
@@ -163,11 +180,27 @@ func (b *Brain) Enforce(src, fp string, now int64) (string, string) {
 	if exp, ok := b.S.Challenged[fp]; ok && now < exp {
 		return "challenge", "fingerprint " + fp + " must pass a challenge"
 	}
+	if exp, ok := b.S.RateLimited[src]; ok && now < exp {
+		return "challenge", "source " + src + " is rate-limited"
+	}
+	if acct != "" {
+		if exp, ok := b.S.Protected[acct]; ok && now < exp {
+			return "challenge", "account " + acct + " is protected after a brute-force attempt"
+		}
+	}
 	return "", ""
 }
 
 // Observe feeds one event and returns the actions it caused.
 func (b *Brain) Observe(e Event) []Action {
+	out := b.observe(e)
+	if b.allowlisted(e.Src) || e.Verdict == "dropped" || e.Verdict == "challenged" {
+		return out
+	}
+	return append(out, b.behave(e)...)
+}
+
+func (b *Brain) observe(e Event) []Action {
 	out := b.Tick(e.TS)
 	if b.allowlisted(e.Src) {
 		return out
@@ -349,6 +382,19 @@ func (b *Brain) Tick(now int64) []Action {
 			out = append(out, b.act(now, "expired", fp, 0, "challenge expired", nil, "", 0))
 		}
 	}
+	b.ensureBehaviour()
+	for ip, exp := range b.S.RateLimited {
+		if now >= exp {
+			delete(b.S.RateLimited, ip)
+			out = append(out, b.act(now, "expired", ip, 0, "rate limit expired", nil, "", 0))
+		}
+	}
+	for ac, exp := range b.S.Protected {
+		if now >= exp {
+			delete(b.S.Protected, ac)
+			out = append(out, b.act(now, "expired", accountPrefix+ac, 0, "account protection expired", nil, "", 0))
+		}
+	}
 	for _, inc := range b.S.Incidents {
 		if inc.Status == "open" && inc.Tier != "P3" && now-inc.LastHostile >= QuietClose {
 			inc.Status = "contained"
@@ -377,12 +423,18 @@ func (b *Brain) Unblock(target string, now int64, who string) []Action {
 	_, a := b.S.BlockedIP[target]
 	_, c := b.S.BlockedNet[target]
 	_, d := b.S.Challenged[target]
-	if !a && !c && !d {
+	b.ensureBehaviour()
+	_, r := b.S.RateLimited[target]
+	acct := strings.TrimPrefix(target, accountPrefix)
+	_, pr := b.S.Protected[acct]
+	if !a && !c && !d && !r && !pr {
 		return nil
 	}
 	delete(b.S.BlockedIP, target)
 	delete(b.S.BlockedNet, target)
 	delete(b.S.Challenged, target)
+	delete(b.S.RateLimited, target)
+	delete(b.S.Protected, acct)
 	return []Action{b.act(now, "unblock", target, 0, "manual rollback by "+who, nil, "", 0)}
 }
 
@@ -406,6 +458,10 @@ func (b *Brain) act(ts int64, kind, target string, c float64, reason string, ev 
 		a.Tier = "P2"
 	case "watch":
 		a.Tier = "P3"
+	case "rate-limit", "protect-account":
+		a.Tier = "P2"
+	case "escalate":
+		a.Tier = "P1"
 	case "contained":
 		a.Tier = "P3"
 		if in := b.incident(inc); in != nil && in.Tier != "" {
@@ -424,6 +480,12 @@ func (b *Brain) act(ts int64, kind, target string, c float64, reason string, ev 
 				b.S.Challenged[target] = a.Expires
 			case "block-net":
 				b.S.BlockedNet[target] = a.Expires
+			case "rate-limit":
+				b.ensureBehaviour()
+				b.S.RateLimited[target] = a.Expires
+			case "protect-account":
+				b.ensureBehaviour()
+				b.S.Protected[strings.TrimPrefix(target, accountPrefix)] = a.Expires
 			}
 		}
 	}
