@@ -51,6 +51,11 @@ body`);
   assert.ok(r.findings.some(f => /PHPMailer/.test(f.msg)));
 });
 
+test('email headers: display name that contains a different address', () => {
+  const r = analyzeEmailHeaders('From: "NovaGear Billing <billing@novagear.shop>" <billing@novagear-billing.com>\nSubject: x\n\n');
+  assert.ok(r.findings.some(f => /Display name shows novagear\.shop but the address is @novagear-billing\.com/.test(f.msg)), JSON.stringify(r.findings));
+});
+
 test('email headers: clean internal mail', () => {
   const r = analyzeEmailHeaders(`Received: from mail.novagear.shop ([198.18.0.5]) by mx.novagear.shop; Sat, 29 Nov 2026 09:00:01 +0000
 Authentication-Results: mx.novagear.shop; spf=pass; dkim=pass; dmarc=pass

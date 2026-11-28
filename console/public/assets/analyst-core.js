@@ -117,6 +117,8 @@ export function parseHeaders(raw) {
   }
   return headers;
 }
+// The real address is the last <...>; anything before it is display text an attacker controls.
+const realAddr = v => { const all = [...String(v || '').matchAll(/<([^<>]+)>/g)]; return all.length ? all[all.length - 1][1] : String(v || ''); };
 const addrDomain = v => (String(v || '').match(/@([a-z0-9.-]+\.[a-z]{2,})/i) || [])[1]?.toLowerCase() || '';
 
 export function analyzeEmailHeaders(raw) {
@@ -125,7 +127,7 @@ export function analyzeEmailHeaders(raw) {
   const one = n => get(n)[0] || '';
   const f = [];
   const from = one('From'), returnPath = one('Return-Path'), replyTo = one('Reply-To'), msgId = one('Message-ID'), subject = one('Subject');
-  const fromD = addrDomain(from), rpD = addrDomain(returnPath), rtD = addrDomain(replyTo), midD = (msgId.match(/@([^>\s]+)/) || [])[1]?.toLowerCase() || '';
+  const fromD = addrDomain(realAddr(from)), rpD = addrDomain(realAddr(returnPath)), rtD = addrDomain(realAddr(replyTo)), midD = (msgId.match(/@([^>\s]+)/) || [])[1]?.toLowerCase() || '';
   // authentication results
   const authText = [...get('Authentication-Results'), ...get('ARC-Authentication-Results')].join(' ');
   const res = k => (authText.match(new RegExp(`\\b${k}=(\\w+)`, 'i')) || [])[1]?.toLowerCase() || '';
@@ -140,7 +142,7 @@ export function analyzeEmailHeaders(raw) {
   if (fromD && rpD && registrableDomain(fromD) !== registrableDomain(rpD)) f.push(finding('medium', `Return-Path domain (${rpD}) differs from From (${fromD})`, 'Bounces go somewhere other than the claimed sender.'));
   if (fromD && rtD && registrableDomain(fromD) !== registrableDomain(rtD)) f.push(finding('high', `Reply-To (${rtD}) differs from From (${fromD})`, 'Replies go to the attacker, a classic business-e-mail-compromise trick.'));
   if (fromD && midD && registrableDomain(fromD) !== registrableDomain(midD) && !/google|outlook|amazonses|sendgrid|mailgun|protection/.test(midD)) f.push(finding('low', `Message-ID domain (${midD}) differs from From`));
-  const display = (from.match(/^\s*"?([^"<]*)"?\s*</) || [])[1] || '';
+  const display = (from.match(/^\s*"([^"]*)"/) || from.match(/^\s*([^<"]*?)\s*</) || [])[1] || '';
   const displayD = addrDomain(display);
   if (displayD && fromD && displayD !== fromD) f.push(finding('high', `Display name shows ${displayD} but the address is @${fromD}`));
   if (fromD) { const u = analyzeUrl('https://' + fromD); for (const x of u.findings) if (/Typosquat|Look-alike|Punycode|Brand/.test(x.msg)) f.push(finding(x.sev, 'Sender domain: ' + x.msg)); }
