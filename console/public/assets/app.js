@@ -3,6 +3,7 @@
 import { ATTACKS, PRESETS, buildPlan, runPlan } from './attacks.js';
 import { registerTools } from './tools.js';
 import { registerAnalyst } from './analyst.js';
+import { registerForensics } from './forensics.js';
 import { eventPackets, SERVER_V4, SERVER_V6 } from './packet.js';
 
 const S = { events: [], actions: [], alerts: [], brain: { incidents: [] }, run: null, engine: null, policy: null, me: null, sent: {}, edge: {}, runner: null, ws: null, sel: null };
@@ -114,6 +115,9 @@ const VIEWS = {
 const CTX = () => ({ S, $, esc, fmt, pct, t, rel, api, metrics, stageOf, evRow, kpis, trafficChart, legend, alertHTML, attackName, attackById, ATTACKS, soon });
 registerTools(VIEWS, CTX);
 registerAnalyst(VIEWS, CTX);
+registerForensics(VIEWS, CTX);
+// Test hook: lets the headless-browser checks load a recorded run without a live edge.
+window.__sentinel = { S, soon, render: () => render() };
 let current = null;
 function route() { const h = location.hash.replace(/^#\//, '').split('/'); return { v: VIEWS[h[0]] ? h[0] : 'live', arg: decodeURIComponent(h[1] || '') }; }
 function render() {
