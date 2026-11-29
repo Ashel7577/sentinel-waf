@@ -16,6 +16,7 @@ test('classifies SQLi techniques like sqlmap', () => {
   assert.equal(t("1' AND EXTRACTVALUE(1,CONCAT(0x7e,version()))-- "), 'error-based');
   assert.equal(t("1'; DROP TABLE users-- "), 'stacked queries');
   assert.equal(t("1' OR '1'='1"), 'boolean-based blind');
+  assert.equal(t("1' ORDER BY 5-- -"), 'UNION query (column-count enumeration)');
 });
 
 test('classifies other families and techniques', () => {
