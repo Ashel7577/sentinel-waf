@@ -205,7 +205,7 @@ document.addEventListener('click', async e => {
 const SEL_KEY = 'sentinel.lab.sel';
 function loadSel() { try { const v = JSON.parse(localStorage.getItem(SEL_KEY)); if (Array.isArray(v)) return v; } catch { /* storage blocked */ } return PRESETS[0].attacks.slice(); }
 function saveSel(v) { try { localStorage.setItem(SEL_KEY, JSON.stringify(v)); } catch { /* storage blocked */ } }
-const LAB = { sel: loadSel(), mode: 'protect', term: [] };
+const LAB = { sel: loadSel(), mode: 'protect', term: { who: 'attacks', out: 'all', decoded: true, follow: true } };
 const attackById = id => ATTACKS.find(a => a.id === id);
 const attackName = id => id === 'users' ? 'Real users' : id === 'external' ? 'You (curl)' : (attackById(id) || { name: id }).name;
 
@@ -262,8 +262,14 @@ function viewLive() {
   <div class="grid g6" style="margin-top:16px" id="kpis"></div>
   <div class="grid g31" style="margin-top:16px">
     <div class="grid" style="align-content:start">
-      <div class="panel"><header><h3>Attacker terminal</h3><div class="grow"></div><span class="hint">every attack request and what happened to it, newest last</span></header>
-        <pre id="term" class="mono" style="margin:0;height:300px;overflow:auto;padding:12px 14px;background:#04070c;border-radius:0 0 12px 12px;font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-all"></pre></div>
+      <div class="panel"><header><h3>Attacker terminal</h3><div class="grow"></div><span class="hint" id="term-count">every request and what happened to it, newest last</span></header>
+        <div class="term-bar">
+          <div class="term-row"><span class="term-l">Show</span><div class="term-chips" id="term-who"></div></div>
+          <div class="term-row"><span class="term-l">Outcome</span><div class="term-chips" id="term-out"></div><div class="grow"></div>
+            <label class="term-opt"><input type="checkbox" id="term-dec" checked> readable payloads</label>
+            <label class="term-opt"><input type="checkbox" id="term-follow" checked> follow</label></div>
+        </div>
+        <div id="term" class="term"></div></div>
       <div class="panel"><header><h3>Results by attack</h3><div class="grow"></div><span class="hint" id="runinfo"></span></header><div class="scroll"><table class="t"><thead><tr><th>Attack</th><th class="n">Sent</th><th class="n">Blocked</th><th class="n">Dropped</th><th class="n">Challenged</th><th class="n">Reached app</th><th class="n">Breached</th><th>First stop</th><th>Outcome</th></tr></thead><tbody id="results"></tbody></table></div></div>
       <div class="panel"><header><h3>Requests per second, by verdict</h3><div class="grow"></div><span class="hint" id="chart-h"></span></header><div class="pad"><div id="chart"></div><div style="margin-top:8px">${legend}</div></div></div>
       <div class="panel"><header><h3>Brain decisions</h3><div class="grow"></div><a href="#/brain" class="hint">open brain →</a></header><div class="scroll" style="max-height:280px"><table class="t"><thead><tr><th>t</th><th>Tier</th><th>Decision</th><th>Target</th><th>Confidence</th><th>Why</th></tr></thead><tbody id="acts"></tbody></table></div></div>
@@ -315,7 +321,16 @@ curl -i "${location.origin}/shop/api/products?id=3"      # normal request, allow
   $('#notif').onclick = async () => { if ('Notification' in window) { const p = await Notification.requestPermission(); $('#notif').textContent = p === 'granted' ? 'Desktop alerts on' : 'Desktop alerts blocked'; } beep('P2'); };
   if ('Notification' in window && Notification.permission === 'granted') $('#notif').textContent = 'Desktop alerts on';
   paintSel();
-  let lastAlerts = -1, lastEv = -1;
+  let lastAlerts = -1, lastEv = '';
+  v.addEventListener('click', e => {
+    const c = e.target.closest('[data-tw],[data-to]');
+    if (!c) return;
+    if (c.dataset.tw) LAB.term.who = c.dataset.tw;
+    if (c.dataset.to) LAB.term.out = c.dataset.to;
+    soon();
+  });
+  $('#term-dec').onchange = e => { LAB.term.decoded = e.target.checked; soon(); };
+  $('#term-follow').onchange = e => { LAB.term.follow = e.target.checked; if (e.target.checked) $('#term').scrollTop = 1e9; soon(); };
   return {
     update() {
       const m = metrics();
@@ -335,17 +350,10 @@ curl -i "${location.origin}/shop/api/products?id=3"      # normal request, allow
           <td>${id === 'users' ? (g.allowed === g.sent ? '<span class="pill ok">all allowed</span>' : `<span class="pill bad">${g.sent - g.allowed} blocked (false positives)</span>`) : attackStatus(g, running)}</td></tr>`;
       }).join('') || '<tr><td colspan="9" class="empty">Select attacks above and launch.</td></tr>';
       $('#runinfo').innerHTML = S.run ? `run ${esc(S.run.id)} · ${S.run.mode === 'monitor' ? '<span class="pill bad">protection OFF</span>' : '<span class="pill ok">protection ON</span>'}` : '';
-      if (S.events.length !== lastEv) {
-        lastEv = S.events.length;
-        const lines = S.events.filter(e => e.role !== 'user').slice(-220).map(e => {
-          const c = e.compromised ? '#fb7185' : e.verdict === 'allowed' ? (e.would_block ? '#fbbf24' : '#9ca3af') : e.verdict === 'challenged' ? '#fbbf24' : '#f472b6';
-          const tag = e.compromised ? `BREACHED: ${e.compromised}` : e.would_block ? `ALLOWED (would block: rule ${(e.rules || [])[0] || '?'})` : e.verdict === 'blocked' ? `BLOCKED rule ${(e.rules || []).join(',')}` : e.verdict === 'dropped' ? 'DROPPED (brain block)' : e.verdict === 'challenged' ? 'CHALLENGED (brain)' : `${e.status}`;
-          return `<span style="color:#56647a">${rel(e.ts).padStart(7)}</span> <span style="color:#7dd3fc">[${esc((e.attack || stageOf(e)).padEnd(10))} ${esc(e.src.padEnd(15))}]</span> ${esc(e.method)} ${esc(e.path.length > 90 ? e.path.slice(0, 90) + '…' : e.path)} <span style="color:${c}">→ ${esc(tag)}</span>`;
-        });
-        const term = $('#term');
-        const atEnd = term.scrollTop + term.clientHeight >= term.scrollHeight - 30;
-        term.innerHTML = lines.join('\n') || '<span style="color:#56647a">$ waiting for attack traffic…</span>';
-        if (atEnd) term.scrollTop = term.scrollHeight;
+      const termKey = S.events.length + '|' + JSON.stringify(LAB.term);
+      if (termKey !== lastEv) {
+        lastEv = termKey;
+        paintTerminal();
       }
       $('#chart').innerHTML = trafficChart(S.events, S.actions);
       $('#chart-h').textContent = S.run ? `started ${t(S.run.started)} UTC` : '';
@@ -365,6 +373,66 @@ curl -i "${location.origin}/shop/api/products?id=3"      # normal request, allow
         : `${preset ? preset.name + ': ' : LAB.sel.length === ATTACKS.length ? 'All attacks: ' : 'Selected: '}${names.slice(0, 4).join(', ')}${names.length > 4 ? ` +${names.length - 4} more` : ''}. Change it in the catalogue below.`;
     },
   };
+}
+
+// ---------- attacker terminal ----------
+// Payloads arrive URL-encoded (%27%20OR...), which is correct but unreadable;
+// the readable view decodes each query value once, exactly as the shop's
+// parser would, and highlights it as the payload.
+function readablePath(path, decoded) {
+  const [p, q] = path.split(/\?(.*)/s);
+  if (!q) return esc(decoded ? safeDecode(p) : p);
+  if (!decoded) return `${esc(p)}?<span class="t-pay">${esc(q)}</span>`;
+  const parts = q.split('&').map(kv => {
+    const i = kv.indexOf('=');
+    if (i < 0) return `<span class="t-pay">${esc(safeDecode(kv))}</span>`;
+    return `${esc(safeDecode(kv.slice(0, i)))}=<span class="t-pay">${esc(safeDecode(kv.slice(i + 1)))}</span>`;
+  });
+  return `${esc(p)}?${parts.join('<span class="t-dim">&amp;</span>')}`;
+}
+function safeDecode(x) { try { return decodeURIComponent(x.replace(/\+/g, ' ')); } catch { return x; } }
+
+function outcomeOf(e) {
+  if (e.compromised) return ['breach', 'BREACHED', `the shop reports it worked: ${e.compromised}`];
+  if (e.would_block) return ['would', 'GOT IN', `protection OFF; would have been blocked by rule ${(e.rules || [])[0] || '?'}`];
+  if (e.verdict === 'blocked') return ['block', 'BLOCKED', `${(e.cats || []).join(', ') || 'signature'} · rule ${(e.rules || []).slice(0, 3).join(', ')}`];
+  if (e.verdict === 'dropped') return ['drop', 'DROPPED', 'source already blocked by the brain'];
+  if (e.verdict === 'challenged') return ['chal', 'CHALLENGED', 'the brain demands a browser check first'];
+  return ['pass', String(e.status), e.role === 'user' ? 'normal shopper request' : 'reached the shop, no effect'];
+}
+
+function paintTerminal() {
+  const T = LAB.term;
+  const who = e => e.role === 'user' ? 'users' : stageOf(e);
+  const pool = S.events;
+  const counts = {};
+  for (const e of pool) counts[who(e)] = (counts[who(e)] || 0) + 1;
+  const attackIds = Object.keys(counts).filter(k => k !== 'users' && k !== 'external');
+  const nAtt = pool.filter(e => e.role !== 'user').length;
+  const chip = (attr, val, label, n, on) => `<button class="tchip ${on ? 'on' : ''}" ${attr}="${esc(val)}">${esc(label)}${n === undefined ? '' : ` <b>${n}</b>`}</button>`;
+  $('#term-who').innerHTML = chip('data-tw', 'attacks', 'All attacks', nAtt, T.who === 'attacks')
+    + attackIds.map(id => chip('data-tw', id, attackName(id), counts[id], T.who === id)).join('')
+    + (counts.external ? chip('data-tw', 'external', 'You (curl)', counts.external, T.who === 'external') : '')
+    + chip('data-tw', 'users', 'Real shoppers', counts.users || 0, T.who === 'users')
+    + chip('data-tw', 'everything', 'Everything', pool.length, T.who === 'everything');
+  const bySrc = pool.filter(e => T.who === 'everything' ? true : T.who === 'attacks' ? e.role !== 'user' : who(e) === T.who);
+  const oc = k => bySrc.filter(e => outcomeOf(e)[0] === k).length;
+  const stopped = bySrc.filter(e => ['block', 'drop', 'chal'].includes(outcomeOf(e)[0])).length;
+  const through = bySrc.filter(e => ['pass', 'would', 'breach'].includes(outcomeOf(e)[0])).length;
+  $('#term-out').innerHTML = chip('data-to', 'all', 'All', bySrc.length, T.out === 'all') + chip('data-to', 'stopped', 'Stopped', stopped, T.out === 'stopped')
+    + chip('data-to', 'through', 'Got through', through, T.out === 'through') + chip('data-to', 'breach', 'Breached', oc('breach'), T.out === 'breach');
+  const shown = bySrc.filter(e => {
+    const k = outcomeOf(e)[0];
+    return T.out === 'all' || (T.out === 'stopped' && ['block', 'drop', 'chal'].includes(k)) || (T.out === 'through' && ['pass', 'would', 'breach'].includes(k)) || (T.out === 'breach' && k === 'breach');
+  });
+  const tail = shown.slice(-300);
+  $('#term-count').textContent = shown.length ? `showing ${tail.length < shown.length ? 'the last ' + tail.length + ' of ' : ''}${shown.length} request${shown.length === 1 ? '' : 's'}` : '';
+  const term = $('#term');
+  term.innerHTML = tail.map(e => {
+    const [k, label, why] = outcomeOf(e);
+    return `<div class="tl ${k}"><span class="t-time">${rel(e.ts)}</span><span class="t-badge ${k}">${esc(label)}</span><span class="t-who">${esc(attackName(who(e)))}</span><span class="t-src">${esc(e.src)}</span><span class="t-req"><b>${esc(e.method)}</b> ${readablePath(e.path, T.decoded)}</span><span class="t-why">${esc(why)}</span></div>`;
+  }).join('') || `<div class="t-empty">$ ${pool.length ? 'nothing matches this filter yet' : 'waiting for attack traffic… launch an attack above'}</div>`;
+  if (T.follow) term.scrollTop = term.scrollHeight;
 }
 
 function PLAN_SIZE(ids) { return ATTACKS.filter(a => ids.includes(a.id)).reduce((n, a) => n + a.gen().length, 0); }
