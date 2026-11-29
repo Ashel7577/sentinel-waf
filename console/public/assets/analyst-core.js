@@ -174,6 +174,7 @@ export function cisco7Decode(hex) {
   const s = String(hex || '').trim();
   if (!/^\d{2}([0-9a-f]{2})+$/i.test(s)) throw new Error('not a type 7 string (two-digit seed followed by hex pairs)');
   let seed = parseInt(s.slice(0, 2), 10);
+  if (seed > 15) throw new Error(`seed ${s.slice(0, 2)} is out of range: Cisco type 7 seeds are 00-15`);
   let out = '';
   for (let i = 2; i < s.length; i += 2) out += String.fromCharCode(parseInt(s.slice(i, i + 2), 16) ^ XLAT.charCodeAt(seed++ % XLAT.length));
   return out;
