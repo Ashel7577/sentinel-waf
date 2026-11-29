@@ -39,6 +39,40 @@ jobs:
             misses-*.tsv
             bench.txt
 
+  edge:
+    name: live attack against the edge (wrangler dev)
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: brain tests
+        run: go test -count=1 -v ./internal/brain
+      - name: build engine + brain to WebAssembly
+        run: bash console/scripts/build.sh
+      - name: syntax-check console scripts
+        run: for f in console/src/worker.js console/public/assets/*.js console/scripts/*.mjs; do node --check "$f"; done
+      - name: start the Worker locally
+        working-directory: console
+        run: |
+          HASH=$(node scripts/hash-password.mjs ci-admin-password)
+          echo "ADMIN_HASH=\"$HASH\"" > .dev.vars
+          echo "SESSION_SECRET=\"$(openssl rand -hex 32)\"" >> .dev.vars
+          npx --yes wrangler@3.114.17 dev --port 8787 --ip 127.0.0.1 > wrangler.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8787/api/health && break; sleep 2; done
+      - name: run the four-stage attack and assert the defence held
+        working-directory: console
+        run: node scripts/run-attack.mjs http://127.0.0.1:8787 ci-admin-password 1 --assert
+      - name: wrangler log
+        if: failure()
+        run: cat console/wrangler.log
+
   fuzz:
     # Native Go fuzzing of every parser an attacker reaches first.
     runs-on: ubuntu-latest
