@@ -70,6 +70,14 @@ type Event struct {
 	Account     string   `json:"account,omitempty"`      // login target account
 	Resource    string   `json:"resource,omitempty"`     // catalogue item read, e.g. product:12
 	Compromised string   `json:"compromised,omitempty"`  // the application reported a successful exploit
+
+	Payment       bool              `json:"payment,omitempty"`        // a payment attempt
+	PaymentFailed bool              `json:"payment_failed,omitempty"` // and it was declined
+	Card          string            `json:"card,omitempty"`           // digest of the card tried
+	Private       string            `json:"private,omitempty"`        // private object read, e.g. order:1007
+	Foreign       bool              `json:"foreign,omitempty"`        // the ownership check refused it
+	Offsite       string            `json:"offsite,omitempty"`        // host of an off-site redirect the response produced
+	Params        map[string]string `json:"params,omitempty"`         // parameters of an attacked request (for virtual patching)
 }
 
 // Action is one decision.
@@ -140,10 +148,21 @@ type State struct {
 	Accounts    map[string]*account   `json:"accounts,omitempty"`
 	RateLimited map[string]int64      `json:"rate_limited"` // ip -> expiry
 	Protected   map[string]int64      `json:"protected"`    // account -> expiry
+
+	Spray     map[string]*spray       `json:"spray,omitempty"`
+	Carding   map[string]*carding     `json:"carding,omitempty"`
+	Enum      map[string]*enumeration `json:"enum,omitempty"`
+	Owned     map[string]*owned       `json:"owned,omitempty"`
+	Profiles  map[string]*Profile     `json:"profiles,omitempty"`
+	PatchHits map[string][]int64      `json:"patch_hits,omitempty"`
+	Patches   []Patch                 `json:"patches,omitempty"`
 }
 
 // Brain is not safe for concurrent use; the caller serialises access.
-type Brain struct{ S State }
+type Brain struct {
+	S      State
+	gauges map[string]Gauge
+}
 
 // New returns an empty brain.
 func New() *Brain {
@@ -198,7 +217,8 @@ func (b *Brain) Observe(e Event) []Action {
 	if b.allowlisted(e.Src) || e.Verdict == "dropped" || e.Verdict == "challenged" {
 		return out
 	}
-	return append(out, b.behave(e)...)
+	out = append(out, b.behave(e)...)
+	return append(out, b.behaveMore(e)...)
 }
 
 func (b *Brain) observe(e Event) []Action {
@@ -235,6 +255,7 @@ func (b *Brain) observe(e Event) []Action {
 		}
 		if exploit {
 			s.Hits = append(s.Hits, e.TS)
+			out = append(out, b.considerPatch(e, fmt.Sprintf("signature blocks (%s)", strings.Join(e.Cats, ", ")), false, s.Incident)...)
 		} else {
 			// A tool user agent alone is reconnaissance evidence, not an exploit.
 			s.Probes = append(s.Probes, e.TS)
@@ -287,6 +308,7 @@ func (b *Brain) observe(e Event) []Action {
 			ev = append(ev, fmt.Sprintf("client fingerprint %s matches an actor already blocked in %s", e.FP, inc))
 		}
 		c := noisyOr(ps...)
+		b.gauge("exploit-attempts", e.Src, c, ActBlock, ev)
 		if c >= ActBlock && !b.blocked(e.Src, e.TS) {
 			inc := b.incidentFor(e.Src, e.FP, e.TS, titleFor(fams))
 			b.S.HostileFP[e.FP] = inc
@@ -306,6 +328,7 @@ func (b *Brain) observe(e Event) []Action {
 			ev = append(ev, "attack-tool user agent seen")
 		}
 		c := math.Min(noisyOr(ps...), ReconCap)
+		b.gauge("reconnaissance", e.Src, c, ActWatch, ev)
 		if c >= ActWatch {
 			s.Watched = true
 			inc := b.incidentFor(e.Src, e.FP, e.TS, "Reconnaissance scan")
@@ -350,6 +373,7 @@ func (b *Brain) observe(e Event) []Action {
 				ps = append(ps, PFailRatio)
 			}
 			c := noisyOr(ps...)
+			b.gauge("credential-stuffing", e.FP, c, ActChallenge, ev)
 			if c >= ActChallenge {
 				srcs := keys(f.Sources)
 				inc := b.incidentFor(srcs[0], e.FP, e.TS, "Credential stuffing")
@@ -414,6 +438,9 @@ func (b *Brain) Approve(id int, now int64, who string) []Action {
 		if a.ID == id && a.NeedsApproval && !a.Approved {
 			a.Approved = true
 			ev := []string{"approved by " + who, fmt.Sprintf("recommendation #%d", id)}
+			if a.Kind == "recommend-patch" {
+				return b.approvePatch(a.ID, now, who)
+			}
 			return []Action{b.act(now, "block-net", a.Target, a.Confidence, "network block approved by SOC", ev, a.Incident, BlockTTL)}
 		}
 	}
@@ -460,6 +487,11 @@ func (b *Brain) act(ts int64, kind, target string, c float64, reason string, ev 
 		a.Tier = "P2"
 	case "watch":
 		a.Tier = "P3"
+	case "virtual-patch":
+		a.Tier = "P2"
+	case "recommend-patch":
+		a.Tier = "P2"
+		a.NeedsApproval = true
 	case "rate-limit", "protect-account":
 		a.Tier = "P2"
 	case "escalate":
