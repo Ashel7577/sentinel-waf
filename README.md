@@ -38,14 +38,32 @@ The lab also found real gaps, which were fixed and turned into tests:
 
 One gap remains and is shown openly in the console: **open redirect has no signature yet**. CI runs every attack against the Worker on each push.
 
-### The SOC toolset
+### The SOC console
 
-Every tool reads the same event log as the dashboard:
+Every view reads the same event log, so their numbers agree with the dashboard.
 
-- **Investigate:** a Wireshark-style protocol analyser with pcapng export, traffic statistics (protocol hierarchy, conversations, endpoints, IO graph, expert info), Zeek-format `http.log` / `conn.log` / `notice.log`, threat hunting, and a CyberChef-style decoder.
-- **Detection & intel:** the engine's 60-rule catalogue, the brain's detections as **Sigma** rules, a rule lab, MITRE ATT&CK coverage, and IOCs exported as CSV or **STIX 2.1** (MISP, OpenCTI).
-- **Response:** an autonomous brain with guardrails, tiered P1–P4 alerts (console, desktop, Telegram), and TheHive-style **cases** opened automatically per incident.
-- **Platform:** a security-architecture page with a NIST CSF 2.0 controls matrix that lists its gaps, plus a resources page of verified open-source tools.
+- **Operations:** the attack lab; the **Security assistant**, which answers common security questions and live questions such as "why was 203.0.113.21 blocked?"; incidents; **cases** that the brain opens automatically for every incident; the response brain; and tiered P1–P4 alerts (console, desktop, Telegram).
+- **Investigate:** **Forensics**, a per-source reconstruction with the attributed tool, attack techniques, the layer-by-layer safeguard chain, root cause, response-time metrics and a SHA-256 evidence hash chain; the **Analyst toolkit** (below); a Wireshark-style protocol analyser with pcapng export; traffic statistics (protocol hierarchy, conversations, endpoints, IO graph, expert info); Zeek-format `http.log`, `conn.log` and `notice.log`; threat hunting; and a payload decoder.
+- **Detection & intel:** the engine's 60-rule catalogue; the brain's detections as **Sigma** rules; a rule lab; MITRE ATT&CK coverage; and IOCs exported as CSV or **STIX 2.1**.
+- **Reporting & platform:** a PDF run report, evidence export, and a security-architecture page with a NIST CSF 2.0 controls matrix that lists its gaps.
+
+**Analyst toolkit.** Each tool runs in the browser on data you paste in, and nothing is sent anywhere.
+
+| Tool | What it does |
+|---|---|
+| Phishing URL analyser | Flags typosquats, homoglyphs, punycode, brand-in-subdomain, IP hosts, `@` tricks, shorteners and off-site redirects |
+| E-mail header analyser | Reads SPF / DKIM / DMARC and the Received path to the origin IP; flags From, Reply-To, Return-Path and display-name mismatches and phishing-kit markers |
+| Cisco IOS config auditor | Runs 27 CIS-style hardening checks, each with the exact fix; decodes any type 7 passwords it finds |
+| Cisco type 7 decoder | Reverses type 7 passwords, and shows how weak they are by encoding one |
+| Syslog analyser | Reads Cisco IOS / ASA syslog and alerts on brute force, a success after failures, configuration changes, ACL port scans, port-security events and rogue DHCP |
+| Blocklist export | Turns the brain's live decisions into a Cisco IOS ACL, ASA object-group, iptables, nftables, nginx or Cloudflare rule |
+| Subnet calculator | Gives network, broadcast, host range, wildcard mask and address scope |
+| Hash tools | Identifies hash formats (bcrypt, Cisco 5/8/9, md5crypt, SHA-x, ...) and computes MD5 / SHA hashes of text or files |
+| Report writer | Builds a Markdown incident report from a live incident |
+
+**Security assistant.** A retrieval engine (BM25) over 60 curated answers covering web attacks, accounts and bots, phishing, SOC process, hardening, Cisco and networking, and Sentinel itself. It also answers live questions about the run from the event log: an IP address, a rule number, an incident id, active enforcement, breaches or false positives. It is not a generative model. When nothing matches well enough it says it does not know, and that behaviour is tested.
+
+The toolkit, the forensics engine and the assistant have 31 unit tests (`node --test console/test`), which CI runs on every push. [docs/SOC-CONSOLE.md](docs/SOC-CONSOLE.md) is the analyst's guide to every view.
 
 You can attack it yourself too. Your requests use your real IP and show up live in the attack lab's terminal:
 

@@ -8,7 +8,6 @@
 //   intel         indicators of compromise, exported as CSV and STIX 2.1 (MISP / OpenCTI)
 //   cases         TheHive-style case management, one case per incident
 //   matrix        MITRE ATT&CK coverage for the attacks in the lab
-//   resources     verified open-source tools and the GitHub topics behind this project
 //   architecture  the security architecture, trust boundaries and an honest controls matrix
 import { SERVER_V4, SERVER_V6, sportOf, uidOf } from './packet.js';
 
@@ -28,7 +27,7 @@ export function registerTools(VIEWS, ctx) {
   Object.assign(VIEWS, {
     stats: ['Traffic statistics', viewStats], logs: ['Network logs (Zeek format)', viewLogs], detections: ['Detections & Sigma', viewDetections],
     decoder: ['Decoder', viewDecoder], intel: ['Threat intel & IOCs', viewIntel], cases: ['Cases', viewCases],
-    matrix: ['ATT&CK coverage', viewMatrix], resources: ['Resources (GitHub)', viewResources], architecture: ['Security architecture', viewArchitecture],
+    matrix: ['ATT&CK coverage', viewMatrix], architecture: ['Security architecture', viewArchitecture],
   });
 }
 
@@ -118,7 +117,7 @@ function viewLogs() {
   const { $, esc } = C();
   const v = $('#view');
   let cur = 'http.log';
-  v.innerHTML = `<div class="panel pad" style="margin-bottom:14px"><b>Zeek-format logs</b> <span class="muted">· the field layout of <a href="https://github.com/zeek/zeek" target="_blank" rel="noopener">Zeek</a>'s http.log, conn.log and notice.log, generated from this run's events. Download them as TSV and load them into Zeek tooling, Security Onion, Elastic or Wazuh.</span></div>
+  v.innerHTML = `<div class="panel pad" style="margin-bottom:14px"><b>Zeek-format logs</b> <span class="muted">· http.log, conn.log and notice.log in the standard Zeek field layout, generated from this run's events. Download as TSV for any SIEM or log pipeline.</span></div>
   <div style="display:flex;gap:8px;align-items:center"><div class="tabs" id="lt">${Object.keys(ZEEK).map(k => `<button data-l="${k}" class="${k === cur ? 'on' : ''}">${k}</button>`).join('')}</div><div style="flex:1"></div><button class="btn small" id="dlz">Download ${cur}</button></div>
   <div class="panel scroll" style="margin-top:10px;max-height:640px" id="lo"></div>`;
   $('#lt').onclick = e => { const b = e.target.closest('button'); if (b) { cur = b.dataset.l; for (const x of $('#lt').children) x.classList.toggle('on', x === b); $('#dlz').textContent = 'Download ' + cur; draw(); } };
@@ -153,7 +152,7 @@ const SIGMA = [
     det: "  selection:\n    probe: true\n  condition: selection", corr: { type: 'event_count', group: ['src'], span: '60s', cond: 'gte: 6' } },
 ];
 function sigmaYAML(r) {
-  const base = `title: ${r.title}\nid: ${r.id}\nstatus: experimental\ndescription: ${r.desc}\nreferences:\n  - https://github.com/Ashel7577/sentinel-waf\nauthor: Sentinel\ndate: 2026-11-29\ntags:\n${r.tags.map(x => '  - ' + x).join('\n')}\nlogsource:\n  product: sentinel\n  service: edge\ndetection:\n${r.det}\nfields:\n  - src\n  - fp\n  - path\n  - rules\nfalsepositives:\n  - Security scanners you run yourself\nlevel: ${r.level}\n`;
+  const base = `title: ${r.title}\nid: ${r.id}\nstatus: experimental\ndescription: ${r.desc}\nauthor: Sentinel\ndate: 2026-11-29\ntags:\n${r.tags.map(x => '  - ' + x).join('\n')}\nlogsource:\n  product: sentinel\n  service: edge\ndetection:\n${r.det}\nfields:\n  - src\n  - fp\n  - path\n  - rules\nfalsepositives:\n  - Security scanners you run yourself\nlevel: ${r.level}\n`;
   if (!r.corr) return base;
   const cid = r.id.slice(0, -2) + 'ff';
   return base + `---\ntitle: ${r.title} (threshold)\nid: ${cid}\nstatus: experimental\ncorrelation:\n  type: ${r.corr.type}\n  rules:\n    - ${r.id}\n  group-by:\n${r.corr.group.map(g => '    - ' + g).join('\n')}\n  timespan: ${r.corr.span}\n  condition:\n    ${r.corr.field ? `field: ${r.corr.field}\n    ` : ''}${r.corr.cond}\nlevel: ${r.level}\n`;
@@ -166,7 +165,7 @@ function viewDetections() {
       <div class="pad" style="padding-bottom:0"><div class="filter"><input id="rq" placeholder="Search rules: sqli, 9021, traversal, template…"></div></div>
       <div class="scroll" style="max-height:620px;margin-top:10px" id="rl"></div></div>
     <div class="panel"><header><h3>Brain detections as Sigma rules</h3><div class="grow"></div><button class="btn small" id="dls">Download all (.yml)</button></header>
-      <div class="pad muted" style="font-size:12.5px">Portable rules in the <a href="https://github.com/SigmaHQ/sigma" target="_blank" rel="noopener">Sigma</a> format over Sentinel's event log, including Sigma correlation rules for the behavioural detections. Convert them to Splunk, Elastic or Wazuh queries with <a href="https://github.com/SigmaHQ/pySigma" target="_blank" rel="noopener">pySigma</a>.</div>
+      <div class="pad muted" style="font-size:12.5px">The brain's detections as portable Sigma rules over Sentinel's event log, with correlation rules for the behavioural ones, ready to convert into SIEM queries.</div>
       <div class="scroll" style="max-height:620px" id="sg"></div></div></div>`;
   let cat = [];
   fetch('/assets/catalog.json').then(r => r.json()).then(j => { cat = j; draw(); }).catch(() => { $('#rl').innerHTML = '<div class="empty">Rule catalogue unavailable.</div>'; });
@@ -175,7 +174,7 @@ function viewDetections() {
     const hits = cat.filter(r => !q || (r.id + ' ' + r.category + ' ' + r.name).toLowerCase().includes(q));
     const fired = new Map(); for (const e of C().S.events) for (const r of e.rules || []) fired.set(r, (fired.get(r) || 0) + 1);
     $('#rc').textContent = `${cat.length} rules · ${fired.size} fired this run`;
-    $('#rl').innerHTML = table(['ID', 'Category', 'Rule', '#Score', '#Fired', 'Source'], hits.map(r => `<tr><td class="mono">${r.id}</td><td><span class="pill mute">${esc(r.category)}</span></td><td>${esc(r.name)}${r.pattern ? `<div class="mono faint" style="font-size:10.5px;word-break:break-all">${esc(r.pattern.slice(0, 160))}${r.pattern.length > 160 ? '…' : ''}</div>` : ''}</td><td class="n">${r.score}</td><td class="n" style="${fired.get(r.id) ? 'color:#fb7185;font-weight:600' : ''}">${fired.get(r.id) || ''}</td><td class="mono faint" style="font-size:11px"><a href="https://github.com/Ashel7577/sentinel-waf/blob/main/${esc(r.source)}" target="_blank" rel="noopener">${esc(r.source.split('/').pop())}</a></td></tr>`));
+    $('#rl').innerHTML = table(['ID', 'Category', 'Rule', '#Score', '#Fired', 'Source'], hits.map(r => `<tr><td class="mono">${r.id}</td><td><span class="pill mute">${esc(r.category)}</span></td><td>${esc(r.name)}${r.pattern ? `<div class="mono faint" style="font-size:10.5px;word-break:break-all">${esc(r.pattern.slice(0, 160))}${r.pattern.length > 160 ? '…' : ''}</div>` : ''}</td><td class="n">${r.score}</td><td class="n" style="${fired.get(r.id) ? 'color:#fb7185;font-weight:600' : ''}">${fired.get(r.id) || ''}</td><td class="mono faint" style="font-size:11px">${esc(r.source.split('/').pop())}</td></tr>`));
   }
   $('#rq').oninput = draw;
   $('#sg').innerHTML = SIGMA.map(r => `<div style="border-top:1px solid var(--line);padding:10px 16px"><div style="display:flex;gap:8px;align-items:center"><b>${esc(r.title)}</b><span class="pill ${r.level === 'critical' ? 'bad' : r.level === 'high' ? 'warn' : 'info'}">${r.level}</span>${r.corr ? '<span class="pill mute">correlation</span>' : ''}</div><pre class="mono" style="margin:8px 0 0;font-size:11px;color:#b6c3d3;white-space:pre-wrap">${esc(sigmaYAML(r))}</pre></div>`).join('');
@@ -203,7 +202,7 @@ function viewDecoder() {
   const { $, esc, api } = C();
   const v = $('#view');
   let recipe = ['URL decode'];
-  v.innerHTML = `<div class="banner" style="background-image:url('/img/lab-code.jpg');margin-bottom:14px;padding:16px 20px"><div class="grow"><h2 style="font-size:17px">Decoder</h2><p style="font-size:13px">Peel encoded payloads apart the way <a href="https://github.com/gchq/CyberChef" target="_blank" rel="noopener">CyberChef</a> does, then ask the engine how it reads the same input and whether it would block it.</p></div></div>
+  v.innerHTML = `<div class="banner" style="background-image:url('/img/lab-code.jpg');margin-bottom:14px;padding:16px 20px"><div class="grow"><h2 style="font-size:17px">Decoder</h2><p style="font-size:13px">Peel encoded payloads apart step by step, then ask the engine how it reads the same input and whether it would block it.</p></div></div>
   <div class="grid" style="grid-template-columns:260px 1fr 1fr">
     <div class="panel"><header><h3>Operations</h3></header><div class="pad" style="display:flex;flex-direction:column;gap:6px">${Object.keys(OPS).map(k => `<button class="btn small" data-op="${esc(k)}" style="justify-content:flex-start">${esc(k)}</button>`).join('')}
       <button class="btn small primary" id="magic" style="margin-top:8px">Magic: decode until stable</button></div></div>
@@ -287,7 +286,7 @@ function stix(list) {
 function viewIntel() {
   const { $, esc, t } = C();
   const v = $('#view');
-  v.innerHTML = `<div class="panel pad" style="margin-bottom:14px;display:flex;gap:12px;align-items:center"><div style="flex:1"><b>Indicators of compromise</b> <span class="muted">· extracted from requests Sentinel stopped, requests that breached the shop, and the brain's actions. Export to <a href="https://github.com/MISP/MISP" target="_blank" rel="noopener">MISP</a> or <a href="https://github.com/OpenCTI-Platform/opencti" target="_blank" rel="noopener">OpenCTI</a> as STIX 2.1, or to any SIEM blocklist as CSV.</span></div><button class="btn small" id="csv">Export CSV</button><button class="btn small primary" id="stix">Export STIX 2.1</button></div>
+  v.innerHTML = `<div class="panel pad" style="margin-bottom:14px;display:flex;gap:12px;align-items:center"><div style="flex:1"><b>Indicators of compromise</b> <span class="muted">· extracted from requests Sentinel stopped, requests that breached the shop, and the brain's actions. Export as STIX 2.1 for threat-intel platforms or as CSV for blocklists.</span></div><button class="btn small" id="csv">Export CSV</button><button class="btn small primary" id="stix">Export STIX 2.1</button></div>
   <div class="grid g4" id="ik" style="margin-bottom:14px"></div><div class="panel scroll" style="max-height:640px" id="il"></div>`;
   $('#csv').onclick = () => { const l = iocs(); dl('sentinel-iocs.csv', 'type,value,first_seen,last_seen,hits,verdicts,attacks,techniques,incidents\n' + l.map(r => [r.type, r.value, new Date(r.first).toISOString(), new Date(r.last).toISOString(), r.hits, [...r.verdicts].join(' '), [...r.attacks].join(' '), [...r.techniques].join(' '), [...r.incidents].join(' ')].map(x => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n') + '\n', 'text/csv'); };
   $('#stix').onclick = () => dl('sentinel-iocs.stix.json', stix(iocs()), 'application/json');
@@ -334,7 +333,7 @@ function viewCases(arg) {
       const ro = C().S.me && C().S.me.role === 'demo';
       const sel = arg && cs.find(c => c.id === arg);
       if (!sel) {
-        v.innerHTML = `<div class="panel pad" style="margin-bottom:14px"><b>Cases</b> <span class="muted">· one case per incident, opened by the brain the moment it acts, with an analyst checklist, assignee and notes. Modelled on <a href="https://github.com/TheHive-Project/TheHive" target="_blank" rel="noopener">TheHive</a>'s case / task / observable workflow.${ro ? ' The demo account can read cases; analysts can work them.' : ''}</span></div>
+        v.innerHTML = `<div class="panel pad" style="margin-bottom:14px"><b>Cases</b> <span class="muted">· one case per incident, opened by the brain the moment it acts, with an analyst checklist, assignee and notes.${ro ? ' The demo account can read cases; analysts can work them.' : ''}</span></div>
         <div class="panel">${table(['Case', 'Title', 'Severity', 'Status', 'Assignee', 'Tasks', 'Notes', 'Opened', 'Updated'], cs.slice().reverse().map(c => `<tr style="cursor:pointer" onclick="location.hash='#/cases/${c.id}'"><td class="mono"><a href="#/cases/${c.id}">${c.id}</a></td><td>${esc(c.title)}</td><td><span class="pill ${c.severity.toLowerCase()}">${c.severity}</span></td><td><span class="pill ${c.status === 'resolved' ? 'ok' : c.status === 'false-positive' ? 'mute' : c.status === 'in-progress' ? 'info' : 'warn'}">${c.status}</span></td><td>${esc(c.assignee || '—')}</td><td class="n">${c.tasks.filter(x => x.done).length}/${c.tasks.length}</td><td class="n">${c.notes.length}</td><td class="mono">${t(c.created)}</td><td class="mono">${t(c.updated)}</td></tr>`), 'No cases yet. The brain opens one with its first action on an incident.')}</div>`;
         return;
       }
@@ -376,23 +375,6 @@ function viewMatrix() {
       }).join('')}</div>`).join('')}</div>`;
     },
   };
-}
-
-// --------------------------------------------------------------- resources
-function viewResources() {
-  const { $, esc, fmt } = C();
-  const v = $('#view');
-  v.innerHTML = '<div class="empty">Loading…</div>';
-  fetch('/assets/resources.json').then(r => r.json()).then(d => {
-    v.innerHTML = `<div class="panel pad" style="margin-bottom:14px"><b>Open-source resources</b> <span class="muted">· the SOC tools Sentinel exports to, the references its attack lab is built from, and the GitHub topics behind this project (OSCP, social engineering, Cisco networking). Stars and archive status were read from the GitHub API on <b>${esc(d.checked)}</b>.</span></div>
-    ${d.groups.map(g => `<div class="panel" style="margin-bottom:14px"><header><h3>${esc(g.name)}</h3><span class="hint">${esc(g.why)}</span><div class="grow"></div>${g.topic ? `<a class="btn small" href="https://github.com/topics/${esc(g.topic)}" target="_blank" rel="noopener">github.com/topics/${esc(g.topic)} ↗</a>` : ''}</header>
-      <div class="grid pad" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${g.items.map(it => `<a class="tier-card" href="https://github.com/${esc(it.repo)}" target="_blank" rel="noopener" style="gap:6px;padding:14px">
-        <div style="display:flex;gap:8px;align-items:center"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" style="opacity:.8"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><b class="mono" style="font-size:12.5px;color:var(--text)">${esc(it.repo)}</b></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="pill mute">★ ${fmt(it.stars)}</span><span class="pill mute">${esc(it.license)}</span>${it.archived ? '<span class="pill warn">archived</span>' : ''}</div>
-        <div style="color:#c3cfdc;font-size:13px">${esc(it.desc)}</div><div class="faint" style="font-size:12px"><b style="color:var(--muted)">With Sentinel:</b> ${esc(it.link)}</div></a>`).join('')}</div></div>`).join('')}
-    <p class="credit">${esc(d.note)}</p>`;
-  }).catch(() => { v.innerHTML = '<div class="empty">Could not load resources.json.</div>'; });
-  return { update() {} };
 }
 
 // ---------------------------------------------------------- architecture

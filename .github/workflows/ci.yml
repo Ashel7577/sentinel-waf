@@ -54,6 +54,8 @@ jobs:
           node-version: 20
       - name: brain tests
         run: go test -count=1 -v ./internal/brain
+      - name: analyst toolkit and security assistant tests
+        run: node --test console/test/
       - name: build engine + brain to WebAssembly
         run: bash console/scripts/build.sh
       - name: syntax-check console scripts

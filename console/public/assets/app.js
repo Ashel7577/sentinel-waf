@@ -2,6 +2,8 @@
 // event list the edge streams over the WebSocket; nothing is hard-coded.
 import { ATTACKS, PRESETS, buildPlan, runPlan } from './attacks.js';
 import { registerTools } from './tools.js';
+import { registerAnalyst } from './analyst.js';
+import { registerForensics } from './forensics.js';
 import { eventPackets, SERVER_V4, SERVER_V6 } from './packet.js';
 
 const S = { events: [], actions: [], alerts: [], brain: { incidents: [] }, run: null, engine: null, policy: null, me: null, sent: {}, edge: {}, runner: null, ws: null, sel: null };
@@ -110,7 +112,12 @@ const VIEWS = {
   analyser: ['Protocol analyser', viewAnalyser], hunt: ['Threat hunt', viewHunt], lab: ['Rule lab', viewLab], evidence: ['Evidence & export', viewEvidence],
   downloads: ['Downloads & plans', viewDownloads], about: ['How this demo works', viewAbout], report: ['Run report', viewReport],
 };
-registerTools(VIEWS, () => ({ S, $, esc, fmt, pct, t, rel, api, metrics, stageOf, evRow, kpis, trafficChart, legend, alertHTML, attackName, attackById, ATTACKS, soon }));
+const CTX = () => ({ S, $, esc, fmt, pct, t, rel, api, metrics, stageOf, evRow, kpis, trafficChart, legend, alertHTML, attackName, attackById, ATTACKS, soon });
+registerTools(VIEWS, CTX);
+registerAnalyst(VIEWS, CTX);
+registerForensics(VIEWS, CTX);
+// Test hook: lets the headless-browser checks load a recorded run without a live edge.
+window.__sentinel = { S, soon, render: () => render() };
 let current = null;
 function route() { const h = location.hash.replace(/^#\//, '').split('/'); return { v: VIEWS[h[0]] ? h[0] : 'live', arg: decodeURIComponent(h[1] || '') }; }
 function render() {
@@ -230,7 +237,7 @@ function viewLive() {
           <div style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-pick="${a.id}" style="margin-top:3px"><div style="flex:1"><h4 style="margin:0">${esc(a.name)}</h4><div class="faint" style="font-size:12px">${esc(a.tool)} · <span class="mono">${esc(a.target)}</span></div></div></div>
           <div style="display:flex;gap:4px;flex-wrap:wrap;margin:8px 0"><span class="pill mute">${esc(a.owasp)}</span><span class="pill info">ATT&amp;CK ${esc(a.attack)}</span>${a.oat ? `<span class="pill warn">${esc(a.oat)}</span>` : ''}<span class="pill mute">${a.gen().length} req</span></div>
           <p style="min-height:0;margin:0 0 6px">${esc(a.desc)}</p>
-          <div class="faint" style="font-size:12px"><b style="color:var(--muted)">Expected:</b> ${esc(a.expect)} <a href="${esc(a.ref)}" target="_blank" rel="noopener">payload source ↗</a></div>
+          <div class="faint" style="font-size:12px"><b style="color:var(--muted)">Expected:</b> ${esc(a.expect)}</div>
           <div class="res" data-res="${a.id}"></div>
         </label>`).join('')}</div>`).join('')}</div></div>
   <div class="grid g6" style="margin-top:16px" id="kpis"></div>
@@ -693,7 +700,7 @@ function viewDownloads() {
   const v = $('#view');
   v.innerHTML = `
   <div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-    <div class="tier-card"><span class="pill mute" style="align-self:flex-start">Free</span><h3>Community</h3><ul><li>Sentinel sensor binary (Windows, Linux, macOS)</li><li>sentinel-report evidence &amp; report CLI</li><li>Demo console access</li></ul><a class="btn" href="https://github.com/Ashel7577/sentinel-waf" target="_blank" rel="noopener">Get it on GitHub</a></div>
+    <div class="tier-card"><span class="pill mute" style="align-self:flex-start">Free</span><h3>Community</h3><ul><li>Sentinel sensor binary (Windows, Linux, macOS)</li><li>sentinel-report evidence &amp; report CLI</li><li>Demo console access</li></ul><button class="btn" data-tier="free">Request Free</button></div>
     <div class="tier-card hl"><span class="pill info" style="align-self:flex-start">Pro</span><h3>Pro</h3><ul><li>Everything in Free</li><li>sentinel-capture packet agent (Npcap / libpcap)</li><li>Rule packs and threat-intel feeds</li><li>Your own console account and Telegram alerts</li></ul><button class="btn primary" data-tier="pro">Request Pro</button></div>
     <div class="tier-card"><span class="pill warn" style="align-self:flex-start">Enterprise</span><h3>Enterprise</h3><ul><li>Several protected sites</li><li>Custom rules and playbooks</li><li>Onboarding help</li></ul><button class="btn" data-tier="enterprise">Talk to us</button></div>
   </div>
