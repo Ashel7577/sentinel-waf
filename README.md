@@ -4,6 +4,8 @@
 
 ## Live demo: attack it, then watch it defend itself
 
+**Walkthrough with screenshots:** [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md)
+
 **Console:** https://sentinel-soc.natziai.workers.dev · sign in with `demo` / `sentinel-demo`, open the **Attack lab**, pick attacks, choose **protection ON or OFF**, and launch.
 
 ### The attack lab (v1.1)
