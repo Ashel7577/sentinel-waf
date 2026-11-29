@@ -186,6 +186,30 @@ export function liveAnswer(question, data) {
   const rule = qs.match(/\brule\s*#?\s*(\d{4})\b|\b([1-9]\d{3})\b(?=.*rule)|\b(?:rule|id)\s+(\d{4})/i);
   const inc = qs.match(/\bINC-\d{4}\b/i);
   const fmtTs = t => new Date(t).toISOString().slice(11, 19);
+  // "investigate <ip>" / "forensics on <ip>" -> point at the full forensic case
+  if (ipm && /(investigat|forensic|dig into|full report on|analyse|analyze|look into|root cause)/.test(ql)) {
+    return { title: `Investigate ${ipm[1]}`, text: `Opening the full forensic case for ${ipm[1]}: attributed tool, attack techniques, the safeguard chain per request, root cause for anything that got through, and response timing. Everything is reconstructed from the event log.`, live: true, see: ['#/forensics/' + ipm[1], 'Open forensics'] };
+  }
+  // route tool requests to the matching Analyst toolkit tool
+  const TOOLROUTE = [
+    [/(analyse|analyze|check|is this|scan).*(url|link|domain|website)|phish.*url|url.*phish/, '#/toolkit/url', 'Phishing URL analyser'],
+    [/(e-?mail|header|spf|dkim|dmarc).*(analys|check|spoof|phish)|analys.*(e-?mail|header)/, '#/toolkit/email', 'E-mail header analyser'],
+    [/(audit|harden|check).*(cisco|ios|router|switch|config)|cisco.*(audit|config)/, '#/toolkit/cisco', 'Cisco config auditor'],
+    [/(decode|decrypt|crack).*(type ?7|cisco)|cisco.*type ?7/, '#/toolkit/cisco7', 'Cisco type 7 decoder'],
+    [/(analys|parse|check).*(syslog|log)|syslog.*(analys|parse)/, '#/toolkit/syslog', 'Syslog analyser'],
+    [/(export|generate|make|build).*(block ?list|acl|block rule|firewall rule)|block ?list/, '#/toolkit/blocklist', 'Blocklist export'],
+    [/(calculat|work out|what.?s).*(subnet|cidr|netmask|wildcard)|subnet/, '#/toolkit/subnet', 'Subnet calculator'],
+    [/(identif|what).*(hash)|hash.*(type|identif)|is this.*hash/, '#/toolkit/hash', 'Hash tools'],
+    [/(decode|deobfuscat|unescape).*(payload|base64|url|hex|this)|\bdecoder\b/, '#/decoder', 'Decoder'],
+    [/(write|generate|create).*(report|incident report)|report writer/, '#/toolkit/report', 'Report writer'],
+  ];
+  // Only run a tool when the question is a command ("decode ...", "audit ..."),
+  // not a definitional question ("is X safe", "how do I ..."), which wants the KB.
+  const wantsTool = /\b(decod|decrypt|crack|audit|analy[sz]|scan|calculat|export|generat|build|identif|run|open|use|pars|investigat)/.test(ql) && !/^\s*(what|why|how|is|are|do|does|can|should|would|explain|define|difference|tell me|list|when)\b/.test(ql);
+  for (const [re, link, name] of TOOLROUTE) {
+    if (wantsTool && re.test(ql)) return { title: name, text: `Use the ${name} for that. It runs in your browser and nothing you paste is sent anywhere. I'm opening it now.`, live: true, see: [link, 'Open ' + name] };
+  }
+
   if (ipm) {
     const ip = ipm[1];
     const evs = events.filter(e => e.src === ip);

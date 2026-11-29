@@ -67,3 +67,18 @@ test('search returns ranked results', () => {
   assert.equal(r[0].e.id, 'sqli');
   assert.ok(r[0].score > r[1].score);
 });
+
+test('routes tool requests and investigate to the right view', () => {
+  const r = q => ask(q, data);
+  assert.match(r('investigate 203.0.113.21').see[0], /#\/forensics\/203\.0\.113\.21/);
+  assert.match(r('analyse this url https://paypa1.com').see[0], /#\/toolkit\/url/);
+  assert.match(r('check these email headers for spoofing').see[0], /#\/toolkit\/email/);
+  assert.match(r('audit my cisco router config').see[0], /#\/toolkit\/cisco/);
+  assert.match(r('decode this cisco type 7 password').see[0], /#\/toolkit\/cisco7/);
+  assert.match(r('analyse this syslog').see[0], /#\/toolkit\/syslog/);
+  assert.match(r('export a blocklist acl').see[0], /#\/toolkit\/blocklist/);
+  assert.match(r('calculate the subnet for 10.0.0.0').see[0], /#\/toolkit\/subnet/);
+  assert.match(r('identify this hash').see[0], /#\/toolkit\/hash/);
+  // a plain security question is NOT hijacked by a tool route
+  assert.equal(r('what is sql injection').kind, 'kb');
+});
