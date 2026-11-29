@@ -15,6 +15,17 @@ Every view reads one event log: one record per request that reached Sentinel, pl
 7. **Threat intel:** export the IOCs as STIX 2.1 or CSV.
 8. **Analyst toolkit → Report writer** (or the run report PDF): write it up, then close the case as resolved or false positive.
 
+## Interview demo: five minutes
+
+1. **Attack lab:** select the *Injection suite* and *Account takeover*, set **Protection OFF**, and launch. The shop gets breached (red BREACHED badges), and the Hydra attack takes over the admin account.
+2. Launch the same attacks with **Protection ON**. Every attack is STOPPED, and alerts arrive on the SOC head's phone within a second of each brain decision.
+3. **Forensics:**
+   - The *Response performance* panel shows the speed (first block, mean time to detect) and the accuracy (detection rate, 0% false positives), all measured from the run.
+   - Click the top attacking source. Sentinel attributes the tool (sqlmap or Nikto from its fingerprint) and breaks the payloads down by technique (UNION, boolean-blind, time-based, error-based).
+   - The safeguard chain shows which layer stopped each request. *Evidence integrity* shows a verified SHA-256 hash chain.
+4. **Security assistant:** ask "why was 203.0.113.21 blocked?" (the brain's evidence and confidence), then "investigate 203.0.113.33" (opens the forensic case).
+5. **Analyst toolkit → Blocklist export:** turn the brain's blocks into a Cisco ACL for the perimeter router.
+
 ## Views
 
 ### Operations
@@ -32,6 +43,7 @@ Every view reads one event log: one record per request that reached Sentinel, pl
 
 | View | Purpose |
 |---|---|
+| Forensics | Response performance for the run (first block, mean time to detect and contain, detection and false-positive rates, breaches) and a per-source investigation: attributed tool, attack families and techniques (sqlmap-style SQLi classes), recon targets (Nikto-style categories), the safeguard chain layer by layer, root cause and fix for anything that succeeded, and SHA-256 hash-chain verification of the evidence. |
 | Analyst toolkit | Nine tools: phishing URL analyser, e-mail header analyser, Cisco config auditor, type 7 decoder, syslog analyser, blocklist export, subnet calculator, hash tools, report writer. |
 | Protocol analyser | Packet list with Wireshark-style display filters, a protocol tree, a hex view, *Follow HTTP stream*, and pcapng export (whole run or filtered). |
 | Traffic statistics | Protocol hierarchy, conversations, endpoints, HTTP breakdowns, an IO graph and expert info. |
@@ -61,6 +73,8 @@ Every view reads one event log: one record per request that reached Sentinel, pl
 - "What happened in this run?" / "Who is blocked right now?" / "Did anything get through?"
 - "Why was 203.0.113.33 blocked?" (answers with the brain's evidence and confidence)
 - "What is rule 9021?" / "Tell me about INC-0002"
+- "Investigate 203.0.113.33" (opens the forensic case)
+- "Analyse this url ...", "Audit my Cisco config", "Decode this type 7 password", "Export a blocklist" (open the matching tool)
 - "How do I spot a phishing e-mail?" / "What are SPF, DKIM and DMARC?"
 - "Is Cisco type 7 password encryption secure?" / "How do I harden a Cisco router?"
 - "What is the difference between brute force and credential stuffing?"

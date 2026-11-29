@@ -43,7 +43,7 @@ One gap remains and is shown openly in the console: **open redirect has no signa
 Every view reads the same event log, so their numbers agree with the dashboard.
 
 - **Operations:** the attack lab; the **Security assistant**, which answers common security questions and live questions such as "why was 203.0.113.21 blocked?"; incidents; **cases** that the brain opens automatically for every incident; the response brain; and tiered P1–P4 alerts (console, desktop, Telegram).
-- **Investigate:** the **Analyst toolkit** (below); a Wireshark-style protocol analyser with pcapng export; traffic statistics (protocol hierarchy, conversations, endpoints, IO graph, expert info); Zeek-format `http.log`, `conn.log` and `notice.log`; threat hunting; and a payload decoder.
+- **Investigate:** **Forensics**, a per-source reconstruction with the attributed tool, attack techniques, the layer-by-layer safeguard chain, root cause, response-time metrics and a SHA-256 evidence hash chain; the **Analyst toolkit** (below); a Wireshark-style protocol analyser with pcapng export; traffic statistics (protocol hierarchy, conversations, endpoints, IO graph, expert info); Zeek-format `http.log`, `conn.log` and `notice.log`; threat hunting; and a payload decoder.
 - **Detection & intel:** the engine's 60-rule catalogue; the brain's detections as **Sigma** rules; a rule lab; MITRE ATT&CK coverage; and IOCs exported as CSV or **STIX 2.1**.
 - **Reporting & platform:** a PDF run report, evidence export, and a security-architecture page with a NIST CSF 2.0 controls matrix that lists its gaps.
 
@@ -63,7 +63,7 @@ Every view reads the same event log, so their numbers agree with the dashboard.
 
 **Security assistant.** A retrieval engine (BM25) over 60 curated answers covering web attacks, accounts and bots, phishing, SOC process, hardening, Cisco and networking, and Sentinel itself. It also answers live questions about the run from the event log: an IP address, a rule number, an incident id, active enforcement, breaches or false positives. It is not a generative model. When nothing matches well enough it says it does not know, and that behaviour is tested.
 
-The toolkit and the assistant have 19 unit tests (`node --test console/test`), which CI runs on every push. [docs/SOC-CONSOLE.md](docs/SOC-CONSOLE.md) is the analyst's guide to every view.
+The toolkit, the forensics engine and the assistant have 31 unit tests (`node --test console/test`), which CI runs on every push. [docs/SOC-CONSOLE.md](docs/SOC-CONSOLE.md) is the analyst's guide to every view.
 
 You can attack it yourself too. Your requests use your real IP and show up live in the attack lab's terminal:
 
