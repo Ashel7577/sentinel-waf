@@ -8,7 +8,8 @@
 //
 //	sentinelInspect(method, url, headersJSON, body) -> JSON string of waf.Result
 //	sentinelInfo() -> JSON string {version, rules}
-//	brainEnforce(src, fp, nowMs) -> JSON {verdict, reason}
+//	brainEnforce(src, fp, nowMs[, account]) -> JSON {verdict, reason}
+//	sentinelNormalize(s) -> the engine's decoded/normalised form of s
 //	brainObserve(eventJSON) -> JSON []Action
 //	brainTick(nowMs) -> JSON []Action
 //	brainApprove(actionID, nowMs, who) -> JSON []Action
@@ -25,6 +26,7 @@ import (
 	"syscall/js"
 
 	"github.com/Ashel7577/sentinel-waf/internal/brain"
+	"github.com/Ashel7577/sentinel-waf/internal/normalize"
 	"github.com/Ashel7577/sentinel-waf/internal/waf"
 )
 
@@ -78,7 +80,11 @@ func main() {
 	}))
 	g := js.Global()
 	g.Set("brainEnforce", fn(func(a []js.Value) any {
-		v, r := agent.Enforce(a[0].String(), a[1].String(), int64(a[2].Float()))
+		acct := ""
+		if len(a) > 3 {
+			acct = a[3].String()
+		}
+		v, r := agent.EnforceRequest(a[0].String(), a[1].String(), acct, int64(a[2].Float()))
 		return j(map[string]string{"verdict": v, "reason": r})
 	}))
 	g.Set("brainObserve", fn(func(a []js.Value) any {
@@ -88,6 +94,7 @@ func main() {
 		}
 		return j(agent.Observe(e))
 	}))
+	g.Set("sentinelNormalize", fn(func(a []js.Value) any { return normalize.Value(a[0].String()) }))
 	g.Set("brainTick", fn(func(a []js.Value) any { return j(agent.Tick(int64(a[0].Float()))) }))
 	g.Set("brainApprove", fn(func(a []js.Value) any {
 		return j(agent.Approve(a[0].Int(), int64(a[1].Float()), a[2].String()))

@@ -39,6 +39,9 @@ async def main(base, out, steps):
                 await ws.send(json.dumps({"id": my, "method": method, "params": params}))
                 while True:
                     m = json.loads(await ws.recv())
+                    if m.get("method") == "Runtime.exceptionThrown":
+                        d = m["params"]["exceptionDetails"]
+                        print("  PAGE ERROR:", d.get("exception", {}).get("description", d.get("text", ""))[:300])
                     if m.get("id") == my:
                         if "error" in m:
                             raise RuntimeError(f"{method}: {m['error']}")
