@@ -231,9 +231,15 @@ function viewLive() {
     <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;min-width:240px">
       <div class="tabs" id="mode"><button data-m="protect" class="on">Protection ON</button><button data-m="monitor">Protection OFF</button></div>
       <button class="btn primary" id="launch" style="padding:13px 20px">Launch selected attacks</button>
+      <div class="faint" id="launch-note" style="font-size:11.5px;max-width:300px;text-align:right"></div>
       <button class="btn small" id="notif">Enable desktop alerts</button>
     </div>
   </div>
+  <a class="whatsnew" href="#/anatomy/${esc(LAB.sel[0] || 'sqli')}">
+    <span class="pill info">New in v1.3</span>
+    <span class="grow"><b>Attack anatomy:</b> replay any attack one request at a time and see what was sent, which rule caught it, what the brain decided and why, and the code fix. The brain now also learns what normal traffic looks like and patches an attacked parameter for everyone.</span>
+    <span class="go">Open Attack anatomy →</span>
+  </a>
   <div class="panel" style="margin-top:16px"><header><h3>Attack catalogue</h3><span class="hint" id="selcount"></span><div class="grow"></div>
     ${PRESETS.map(p => `<button class="btn small" data-preset="${p.id}">${esc(p.name)}</button>`).join('')}<button class="btn small" data-preset="all">All</button><button class="btn small" data-preset="none">None</button></header>
     <div class="pad">${groups.map(g => `<div class="faint" style="font-size:11px;letter-spacing:1.2px;text-transform:uppercase;margin:6px 0 8px">${esc(g)}</div>
@@ -352,7 +358,11 @@ curl -i "${location.origin}/shop/api/products?id=3"      # normal request, allow
       }
       $('#clock').textContent = new Date().toISOString().slice(11, 16) + ' UTC';
       $('#launch').disabled = Boolean(S.runner) || !LAB.sel.length;
-      $('#launch').textContent = S.runner ? 'Attack running…' : LAB.sel.length ? `Launch ${LAB.sel.length} attack${LAB.sel.length > 1 ? 's' : ''} · protection ${LAB.mode === 'monitor' ? 'OFF' : 'ON'}` : 'Select attacks to launch';
+      $('#launch').textContent = S.runner ? 'Attack running…' : LAB.sel.length ? `Launch ${LAB.sel.length} selected attack${LAB.sel.length > 1 ? 's' : ''} · protection ${LAB.mode === 'monitor' ? 'OFF' : 'ON'}` : 'Select attacks to launch';
+      const preset = PRESETS.find(p => p.attacks.length === LAB.sel.length && p.attacks.every(x => LAB.sel.includes(x)));
+      const names = LAB.sel.map(x => attackName(x));
+      $('#launch-note').textContent = !LAB.sel.length ? 'Tick attacks in the catalogue below, or pick a preset.'
+        : `${preset ? preset.name + ': ' : LAB.sel.length === ATTACKS.length ? 'All attacks: ' : 'Selected: '}${names.slice(0, 4).join(', ')}${names.length > 4 ? ` +${names.length - 4} more` : ''}. Change it in the catalogue below.`;
     },
   };
 }
