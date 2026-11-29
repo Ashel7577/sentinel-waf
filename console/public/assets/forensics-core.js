@@ -67,6 +67,7 @@ export function dbmsFromError(text) { const t = String(text || ''); for (const [
 function sqliTechnique(v) {
   const s = v.toLowerCase();
   if (/\bunion\b[\s\S]*\bselect\b/.test(s)) return 'UNION query';
+  if (/\border\s+by\s+\d+/.test(s)) return 'UNION query (column-count enumeration)';
   if (/\b(sleep|benchmark|pg_sleep|waitfor\s+delay|dbms_pipe)\b/.test(s)) return 'time-based blind';
   if (/\b(extractvalue|updatexml|convert\s*\(|cast\s*\(|floor\s*\(\s*rand|exp\s*\()/.test(s)) return 'error-based';
   if (/;\s*(select|insert|update|delete|drop|exec)/.test(s)) return 'stacked queries';
