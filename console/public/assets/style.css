@@ -211,7 +211,44 @@ table.t td.n { font-variant-numeric: tabular-nums; text-align: right; }
   .shell { grid-template-columns: 1fr; } .side { display: none; } .g4, .g2, .stages, .pa .lower { grid-template-columns: 1fr; } .g6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .view { padding: 16px; } .top { padding: 0 16px; } .toasts { width: calc(100% - 32px); left: 16px; right: 16px; }
 }
+/* ---------- attacker terminal ---------- */
+.term-bar { padding: 10px 14px 8px; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }
+.term-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.term-l { color: var(--faint); font-size: 10.5px; letter-spacing: 1.1px; text-transform: uppercase; width: 58px; flex: none; }
+.term-chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.tchip { border: 1px solid var(--line2); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 11.5px; cursor: pointer; }
+.tchip b { color: var(--text); font-weight: 600; margin-left: 2px; }
+.tchip:hover { border-color: #33455f; }
+.tchip.on { border-color: rgba(34,211,238,.6); background: rgba(34,211,238,.12); color: var(--text); }
+.term-opt { display: inline-flex; gap: 5px; align-items: center; font-size: 11.5px; color: var(--muted); cursor: pointer; }
+.term { height: 360px; overflow: auto; background: #04070c; border-radius: 0 0 12px 12px; font: 11.5px/1.5 var(--mono); font-variant-ligatures: none; padding: 6px 0; }
+.tl { display: grid; grid-template-columns: 52px 96px 150px 108px minmax(0, 1fr); column-gap: 10px; padding: 3px 14px; border-left: 3px solid transparent; }
+.tl:hover { background: rgba(255,255,255,.025); }
+.tl .t-time { color: #56647a; text-align: right; }
+.tl .t-who { color: #7dd3fc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl .t-src { color: #8392a7; }
+.tl .t-req { color: #c9d5e3; word-break: break-all; }
+.tl .t-why { grid-column: 5; color: #56647a; font-size: 10.5px; }
+.t-pay { color: #fbbf24; }
+.t-dim { color: #56647a; }
+.t-badge { justify-self: start; border-radius: 4px; padding: 0 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .4px; height: 17px; line-height: 17px; }
+.t-badge.block { background: rgba(244,63,94,.16); color: #fb7185; }
+.t-badge.drop { background: rgba(219,39,119,.16); color: #f472b6; }
+.t-badge.chal { background: rgba(245,158,11,.16); color: #fbbf24; }
+.t-badge.pass { background: rgba(47,143,91,.16); color: #86efac; }
+.t-badge.would { background: rgba(245,158,11,.2); color: #fcd34d; }
+.t-badge.breach { background: #e11d48; color: #fff; }
+.tl.breach { background: rgba(225,29,72,.10); border-left-color: #e11d48; }
+.tl.breach .t-why { color: #fda4af; }
+.tl.would { border-left-color: rgba(245,158,11,.6); }
+.t-empty { color: #56647a; padding: 8px 14px; }
+@media (max-width: 900px) { .tl { grid-template-columns: 46px 86px minmax(0, 1fr); } .tl .t-who, .tl .t-src { display: none; } .tl .t-why { grid-column: 3; } }
+
 /* ---------- attack anatomy ---------- */
+.whatsnew { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(34,211,238,.35); background: linear-gradient(90deg, rgba(34,211,238,.10), rgba(167,139,250,.06)); color: var(--text); font-size: 13px; transition: border-color .15s, background .15s; }
+.whatsnew:hover { border-color: rgba(34,211,238,.7); background: linear-gradient(90deg, rgba(34,211,238,.16), rgba(167,139,250,.10)); }
+.whatsnew .go { color: var(--accent); font-weight: 600; white-space: nowrap; }
+@media (max-width: 760px) { .whatsnew { flex-wrap: wrap; } }
 .v-bad { color: #fb7185; }
 .an-ctl { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; min-width: 260px; }
 .an-select { background: #070c14; border: 1px solid var(--line2); border-radius: 10px; padding: 9px 12px; min-width: 260px; outline: none; }
