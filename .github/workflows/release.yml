@@ -49,6 +49,6 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "dist/sentinel-console_${GITHUB_REF_NAME}.zip" "dist/sentinel-console_${GITHUB_REF_NAME}.zip.sha256"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: "dist/*.tar.gz, dist/*.zip"
