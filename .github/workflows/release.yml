@@ -36,6 +36,19 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" dist/checksums.txt.sigstore.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: console bundle (prebuilt WebAssembly, ready for wrangler deploy)
+        run: |
+          bash console/scripts/build.sh
+          mkdir -p bundle/sentinel-console
+          cp -r console/src console/public console/scripts console/wrangler.toml console/package.json console/README.md bundle/sentinel-console/
+          cp -r shop bundle/sentinel-console/shop
+          rm -rf bundle/sentinel-console/shop/node_modules
+          cp docs/HANDBOOK.md bundle/sentinel-console/
+          (cd bundle && zip -qr "../dist/sentinel-console_${GITHUB_REF_NAME}.zip" sentinel-console)
+          (cd dist && sha256sum "sentinel-console_${GITHUB_REF_NAME}.zip" > "sentinel-console_${GITHUB_REF_NAME}.zip.sha256")
+          gh release upload "$GITHUB_REF_NAME" "dist/sentinel-console_${GITHUB_REF_NAME}.zip" "dist/sentinel-console_${GITHUB_REF_NAME}.zip.sha256"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: "dist/*.tar.gz, dist/*.zip"

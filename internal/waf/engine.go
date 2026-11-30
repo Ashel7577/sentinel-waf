@@ -11,7 +11,7 @@ import (
 )
 
 // Version is the engine version recorded in evidence.
-const Version = "0.3.0-dev"
+const Version = "0.3.0"
 
 // Config controls blocking decisions.
 type Config struct {
