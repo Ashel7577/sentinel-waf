@@ -71,6 +71,9 @@ jobs:
       - name: attack lab, protection ON, every attack - assert the defence held
         working-directory: console
         run: node scripts/run-attack.mjs http://127.0.0.1:8787 ci-admin-password --assert
+      - name: attack anatomy sandbox - a fresh source repeating each attack compromises nothing
+        working-directory: console
+        run: node scripts/run-anatomy.mjs http://127.0.0.1:8787 --assert
       - name: attack lab, protection OFF - show what the attacks do without Sentinel
         working-directory: console
         run: node scripts/run-attack.mjs http://127.0.0.1:8787 ci-admin-password --attacks sqli,cmdi,traversal,bruteforce --off

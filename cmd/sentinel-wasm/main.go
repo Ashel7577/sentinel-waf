@@ -16,6 +16,10 @@
 //	brainUnblock(target, nowMs, who) -> JSON []Action
 //	brainSnapshot() -> JSON State;  brainRestore(stateJSON);  brainReset()
 //	brainMonitor(bool)
+//	sentinelExplain(method, url, headersJSON, body) -> waf.Explanation (per-input decode trace + findings)
+//	brainLearn(path, paramsJSON); brainPatch(path, paramsJSON, nowMs) -> {id, msg}   (virtual patching)
+//	brainOwnLearn(sess, kind, idsJSON, nowMs); brainOwnCheck(sess, kind, id) -> reason  (BOLA)
+//	sim*: the same brain API on an isolated sandbox brain; simReset(monitor), simGauges()
 package main
 
 import (
@@ -79,39 +83,117 @@ func main() {
 		return string(b)
 	}))
 	g := js.Global()
-	g.Set("brainEnforce", fn(func(a []js.Value) any {
+	g.Set("sentinelExplain", js.FuncOf(func(_ js.Value, a []js.Value) any {
+		if len(a) < 4 {
+			return `{"error":"want method,url,headersJSON,body"}`
+		}
+		return explain(a[0].String(), a[1].String(), a[2].String(), a[3].String())
+	}))
+	g.Set("sentinelNormalize", fn(func(a []js.Value) any { return normalize.Value(a[0].String()) }))
+	// Two brains: "brain*" is the live one, "sim*" an isolated sandbox the
+	// attack-anatomy replay drives, so a replay never touches live state.
+	sim := brain.New()
+	for _, pre := range []string{"brain", "sim"} {
+		ref := &agent
+		if pre == "sim" {
+			ref = &sim
+		}
+		register(g, pre, ref)
+	}
+	g.Set("simReset", fn(func(a []js.Value) any {
+		sim = brain.New()
+		sim.S.Monitor = len(a) > 0 && a[0].Bool()
+		return ""
+	}))
+	g.Set("simGauges", fn(func(a []js.Value) any { r := j(sim.Gauges()); sim.ResetGauges(); return r }))
+	select {}
+}
+
+func register(g js.Value, pre string, ref **brain.Brain) {
+	g.Set(pre+"Enforce", fn(func(a []js.Value) any {
 		acct := ""
 		if len(a) > 3 {
 			acct = a[3].String()
 		}
-		v, r := agent.EnforceRequest(a[0].String(), a[1].String(), acct, int64(a[2].Float()))
+		v, r := (*ref).EnforceRequest(a[0].String(), a[1].String(), acct, int64(a[2].Float()))
 		return j(map[string]string{"verdict": v, "reason": r})
 	}))
-	g.Set("brainObserve", fn(func(a []js.Value) any {
+	g.Set(pre+"Observe", fn(func(a []js.Value) any {
 		var e brain.Event
 		if err := json.Unmarshal([]byte(a[0].String()), &e); err != nil {
 			return "[]"
 		}
-		return j(agent.Observe(e))
+		return j((*ref).Observe(e))
 	}))
-	g.Set("sentinelNormalize", fn(func(a []js.Value) any { return normalize.Value(a[0].String()) }))
-	g.Set("brainTick", fn(func(a []js.Value) any { return j(agent.Tick(int64(a[0].Float()))) }))
-	g.Set("brainApprove", fn(func(a []js.Value) any {
-		return j(agent.Approve(a[0].Int(), int64(a[1].Float()), a[2].String()))
+	g.Set(pre+"Tick", fn(func(a []js.Value) any { return j((*ref).Tick(int64(a[0].Float()))) }))
+	g.Set(pre+"Approve", fn(func(a []js.Value) any {
+		return j((*ref).Approve(a[0].Int(), int64(a[1].Float()), a[2].String()))
 	}))
-	g.Set("brainUnblock", fn(func(a []js.Value) any {
-		return j(agent.Unblock(a[0].String(), int64(a[1].Float()), a[2].String()))
+	g.Set(pre+"Unblock", fn(func(a []js.Value) any {
+		return j((*ref).Unblock(a[0].String(), int64(a[1].Float()), a[2].String()))
 	}))
-	g.Set("brainSnapshot", fn(func(a []js.Value) any { b, _ := json.Marshal(agent.S); return string(b) }))
-	g.Set("brainRestore", fn(func(a []js.Value) any {
+	g.Set(pre+"Snapshot", fn(func(a []js.Value) any { b, _ := json.Marshal((*ref).S); return string(b) }))
+	g.Set(pre+"Restore", fn(func(a []js.Value) any {
 		nb := brain.New()
 		if err := json.Unmarshal([]byte(a[0].String()), &nb.S); err != nil {
 			return err.Error()
 		}
-		agent = nb
+		*ref = nb
 		return ""
 	}))
-	g.Set("brainReset", fn(func(a []js.Value) any { agent = brain.New(); return "" }))
-	g.Set("brainMonitor", fn(func(a []js.Value) any { agent.S.Monitor = a[0].Bool(); return "" }))
-	select {}
+	g.Set(pre+"Reset", fn(func(a []js.Value) any { *ref = brain.New(); return "" }))
+	g.Set(pre+"Monitor", fn(func(a []js.Value) any { (*ref).S.Monitor = a[0].Bool(); return "" }))
+	// Virtual patching: learn benign parameters, check a request against patches.
+	g.Set(pre+"Learn", fn(func(a []js.Value) any {
+		var ps map[string]string
+		if json.Unmarshal([]byte(a[1].String()), &ps) == nil {
+			(*ref).Learn(a[0].String(), ps)
+		}
+		return ""
+	}))
+	g.Set(pre+"Patch", fn(func(a []js.Value) any {
+		var ps map[string]string
+		if json.Unmarshal([]byte(a[1].String()), &ps) != nil {
+			return `{"id":"","msg":""}`
+		}
+		id, msg := (*ref).CheckPatch(a[0].String(), ps, int64(a[2].Float()))
+		return j(map[string]string{"id": id, "msg": msg})
+	}))
+	g.Set(pre+"LearnMany", fn(func(a []js.Value) any {
+		var rows []struct {
+			P  string            `json:"p"`
+			KV map[string]string `json:"kv"`
+		}
+		if json.Unmarshal([]byte(a[0].String()), &rows) != nil {
+			return 0
+		}
+		for _, r := range rows {
+			(*ref).Learn(r.P, r.KV)
+		}
+		return len(rows)
+	}))
+	// Object ownership (BOLA).
+	g.Set(pre+"OwnLearn", fn(func(a []js.Value) any {
+		var ids []string
+		if json.Unmarshal([]byte(a[2].String()), &ids) == nil {
+			(*ref).LearnOwned(a[0].String(), a[1].String(), ids, int64(a[3].Float()))
+		}
+		return ""
+	}))
+	g.Set(pre+"OwnCheck", fn(func(a []js.Value) any { return (*ref).CheckOwned(a[0].String(), a[1].String(), a[2].String()) }))
+}
+
+func explain(method, url, headersJSON, body string) string {
+	req, err := http.NewRequest(method, url, bytes.NewReader([]byte(body)))
+	if err != nil {
+		return `{"error":"unparseable request"}`
+	}
+	var hs [][2]string
+	_ = json.Unmarshal([]byte(headersJSON), &hs)
+	for _, h := range hs {
+		req.Header.Add(h[0], h[1])
+	}
+	raw, _ := io.ReadAll(req.Body)
+	b, _ := json.Marshal(engine.Explain(waf.Extract(req, raw)))
+	return string(b)
 }

@@ -100,6 +100,7 @@ func (b *Brain) behave(e Event) []Action {
 			why = "attack reached the application and succeeded while protection was off (decision recorded, not enforced)"
 		}
 		out = append(out, b.act(e.TS, "escalate", e.Src, PCompromised, why, ev, inc, 0))
+		out = append(out, b.considerPatch(e, "the application reported a successful exploit", true, inc)...)
 		out = append(out, b.act(e.TS, "block-ip", e.Src, noisyOr(PCompromised, PInlineBlock), "contain the source of a successful exploit", ev, inc, BlockTTL))
 	}
 
@@ -132,6 +133,7 @@ func (b *Brain) behave(e Event) []Action {
 			ev = append(ev, fmt.Sprintf("%d%% of them hit %s", 100*topN/n, top))
 		}
 		c := noisyOr(ps...)
+		b.gauge("http-flood", e.Src, c, ActChallenge, ev)
 		if c >= ActBlock && !b.blocked(e.Src, e.TS) {
 			inc := b.incidentFor(e.Src, e.FP, e.TS, "HTTP flood (layer 7 DoS)")
 			out = append(out, b.act(e.TS, "block-ip", e.Src, c, "HTTP flood from one source", ev, inc, BlockTTL))
@@ -165,6 +167,7 @@ func (b *Brain) behave(e Event) []Action {
 				ps = append(ps, PExtraSource)
 			}
 			c := noisyOr(ps...)
+			b.gauge("distributed-flood", e.FP, c, ActChallenge, []string{fmt.Sprintf("%d requests in %d s from one client fingerprint across %d sources", n, FloodWindow/1000, len(ff.Sources))})
 			if c >= ActChallenge {
 				ff.Flagged = true
 				ev := []string{fmt.Sprintf("%d requests in %d s from one client fingerprint", n, FloodWindow/1000), fmt.Sprintf("spread across %d source addresses, %d requests each on average", len(ff.Sources), n/len(ff.Sources))}
@@ -197,8 +200,9 @@ func (b *Brain) behave(e Event) []Action {
 				ps = append(ps, PAcctFail)
 			}
 			c := noisyOr(ps...)
+			ev := []string{fmt.Sprintf("%d failed logins for %s in 60 s", len(a.Fails), e.Account), fmt.Sprintf("from %d source address(es)", len(a.Sources))}
+			b.gauge("brute-force", accountPrefix+e.Account, c, ActChallenge, ev)
 			if c >= ActChallenge {
-				ev := []string{fmt.Sprintf("%d failed logins for %s in 60 s", len(a.Fails), e.Account), fmt.Sprintf("from %d source address(es)", len(a.Sources))}
 				inc := b.incidentFor(e.Src, e.FP, e.TS, "Password brute force")
 				for s := range a.Sources {
 					b.addSource(inc, s, e.FP)
@@ -244,6 +248,7 @@ func (b *Brain) behave(e Event) []Action {
 				ev = append(ev, "item ids requested in increasing order")
 			}
 			c := noisyOr(ps...)
+			b.gauge("scraping", e.Src, c, ActChallenge, ev)
 			if c >= ActChallenge {
 				bh.Flagged["scrape"] = true
 				inc := b.incidentFor(e.Src, e.FP, e.TS, "Catalogue scraping")

@@ -3,7 +3,40 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - 0.2.0
+## [Unreleased] - 0.3.0 · attack anatomy and autonomous prevention
+
+### Added
+- **Attack anatomy view** (`console/public/assets/anatomy.js`, `POST /api/anatomy`). It replays one attack
+  request by request through the live pipeline in an isolated sandbox brain. For each request it shows the
+  raw bytes, every decoding pass, the analysers that ran and each rule's score against the threshold, the
+  shop's answer and the brain's decision with its evidence. It also shows detector confidence climbing
+  towards the action thresholds, a defence-in-depth breakdown by layer, the vulnerable code next to the
+  fix, OWASP Top 10:2025 / CWE / CAPEC mappings, and a fresh-attacker check that repeats the attack from an
+  unseen address. Each call replays at most 20 requests (≤ 20 subrequests), and each viewer is limited to
+  40 calls a minute.
+- **Virtual patching** (`internal/brain/patch.go`). The brain learns each parameter's value class
+  (integer, slug, e-mail, relative path) from benign traffic. When a parameter is attacked (two signature
+  blocks, a reported compromise or an off-site redirect), it pins a positive-security patch for every
+  source. It does this without a human only when all learned values fit and at least 12 were learned;
+  otherwise it records a recommendation for approval.
+- **Object ownership check** (`internal/brain/ownership.go`). For OWASP API1 BOLA, a session that reads a
+  private object it was never shown is refused inline.
+- **New brain detectors** (`internal/brain/behaviour2.go`): password spraying, card testing,
+  private-object enumeration and open-redirect use. Every detector now reports a confidence gauge.
+- **Engine explain API** (`waf.Engine.Explain`, `normalize.Trace`, `sentinelExplain` in WASM). It returns
+  the per-input decode trace and findings, with a verdict identical to `Inspect`.
+- **JWT analyser** (rules 9101-9104): `alg: none`, `kid` traversal or injection, self-named keys
+  (`jku` / `x5u` / `jwk`), and signed algorithms with an empty signature.
+- Rule-file rules 9022-9027: mass assignment, Spring4Shell, known-exploited (CISA KEV) endpoints,
+  serialized objects, PHP stream wrappers and remote file inclusion.
+- Shopper model: signed-in customers now read their own orders and invoices, open help pages and follow
+  same-site redirects. The same benign model (a different seed) is the positive model's learned baseline.
+- `console/scripts/run-anatomy.mjs`, run in CI: a fresh source repeating each attack must compromise nothing.
+
+### Fixed
+- `console/public/assets/explain.js` had been saved truncated, which broke the console's module graph.
+
+## [0.2.0]
 
 ### Added
 - **Autonomous evaluation engine** (`cmd/sentinel-autoeval`, `internal/redteam`): adaptive evasion search
