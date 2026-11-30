@@ -1,9 +1,11 @@
 // Sentinel SOC console. Every number on every view is computed here from the
 // event list the edge streams over the WebSocket; nothing is hard-coded.
 import { ATTACKS, PRESETS, buildPlan, runPlan } from './attacks.js';
+import { EXPLAIN, samplePayloads } from './explain.js';
 import { registerTools } from './tools.js';
 import { registerAnalyst } from './analyst.js';
 import { registerForensics } from './forensics.js';
+import { registerAnatomy } from './anatomy.js';
 import { eventPackets, SERVER_V4, SERVER_V6 } from './packet.js';
 
 const S = { events: [], actions: [], alerts: [], brain: { incidents: [] }, run: null, engine: null, policy: null, me: null, sent: {}, edge: {}, runner: null, ws: null, sel: null };
@@ -116,6 +118,7 @@ const CTX = () => ({ S, $, esc, fmt, pct, t, rel, api, metrics, stageOf, evRow, 
 registerTools(VIEWS, CTX);
 registerAnalyst(VIEWS, CTX);
 registerForensics(VIEWS, CTX);
+registerAnatomy(VIEWS, CTX);
 // Test hook: lets the headless-browser checks load a recorded run without a live edge.
 window.__sentinel = { S, soon, render: () => render() };
 let current = null;
@@ -181,11 +184,13 @@ function evRow(e) {
 }
 
 function alertHTML(al, withApprove) {
-  return `<div class="alert ${al.tier}"><div class="h"><span class="pill ${al.tier.toLowerCase()}">${al.tier}</span><span class="grow">${esc(al.title.replace(/^\[P\d\]\s*/, ''))}</span><span class="faint mono">${t(al.ts)}</span></div><pre>${esc(al.lines.join('\n'))}</pre>${withApprove && al.needsApproval ? approveBtn(al.action) : ''}</div>`;
+  return `<div class="alert ${al.tier}"><div class="h"><span class="pill ${al.tier.toLowerCase()}">${al.tier}</span><span class="grow">${esc(al.title.replace(/^\[P\d\]\s*/, ''))}</span><span class="faint mono">${t(al.ts)}</span></div><pre>${esc(al.lines.join('\n'))}</pre>${withApprove && al.needsApproval ? approveBtn(al.action, al.kind) : ''}</div>`;
 }
-function approveBtn(id) {
-  const done = S.actions.some(a => a.kind === 'block-net' && a.evidence && a.evidence.some(x => x.includes('#' + id)));
-  return done ? '<div style="margin-top:8px"><span class="pill ok">approved</span></div>' : `<div style="margin-top:8px;display:flex;gap:8px"><button class="btn small primary" data-approve="${id}">Approve network block</button><span class="faint" style="font-size:11.5px;align-self:center">Guardrail: wider than one address needs a human</span></div>`;
+function approveBtn(id, kind) {
+  const patch = kind === 'recommend-patch';
+  const rec = S.actions.find(a => a.id === id);
+  const done = patch ? (S.brain.patches || []).some(p => p.action === id && p.active) : S.actions.some(a => a.kind === 'block-net' && a.evidence && a.evidence.some(x => x.includes('#' + id)));
+  return done ? '<div style="margin-top:8px"><span class="pill ok">approved</span></div>' : `<div style="margin-top:8px;display:flex;gap:8px"><button class="btn small primary" data-approve="${id}">${patch ? 'Approve virtual patch ' + esc(rec ? rec.target : '') : 'Approve network block'}</button><span class="faint" style="font-size:11.5px;align-self:center">${patch ? 'Guardrail: too little benign traffic learned for the brain to act alone' : 'Guardrail: wider than one address needs a human'}</span></div>`;
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-approve]');
@@ -237,7 +242,15 @@ function viewLive() {
           <div style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-pick="${a.id}" style="margin-top:3px"><div style="flex:1"><h4 style="margin:0">${esc(a.name)}</h4><div class="faint" style="font-size:12px">${esc(a.tool)} · <span class="mono">${esc(a.target)}</span></div></div></div>
           <div style="display:flex;gap:4px;flex-wrap:wrap;margin:8px 0"><span class="pill mute">${esc(a.owasp)}</span><span class="pill info">ATT&amp;CK ${esc(a.attack)}</span>${a.oat ? `<span class="pill warn">${esc(a.oat)}</span>` : ''}<span class="pill mute">${a.gen().length} req</span></div>
           <p style="min-height:0;margin:0 0 6px">${esc(a.desc)}</p>
-          <div class="faint" style="font-size:12px"><b style="color:var(--muted)">Expected:</b> ${esc(a.expect)}</div>
+          <button class="btn small" data-exp="${a.id}" style="padding:3px 8px;font-size:11.5px">▸ What it sends &amp; how it works</button>
+          <div class="exp" data-expbody="${a.id}" style="display:none;margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
+            <div style="font-size:12.5px;margin-bottom:6px"><b style="color:var(--accent)">How it works:</b> ${esc((EXPLAIN[a.id] || {}).how || a.desc)}</div>
+            <div style="font-size:12.5px;margin-bottom:6px"><b style="color:#fb7185">If it works:</b> ${esc((EXPLAIN[a.id] || {}).impact || '')}</div>
+            <div class="faint" style="font-size:11px;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px">Real requests it sends</div>
+            <pre class="mono" style="margin:0;background:#04070c;border-radius:6px;padding:8px 10px;font-size:11px;white-space:pre-wrap;word-break:break-all;color:#fca5a5">${samplePayloads(a).map(esc).join('\n')}</pre>
+            <div class="faint" style="font-size:12px;margin-top:6px"><b style="color:var(--good)">Sentinel’s defence:</b> ${esc(a.expect)}</div>
+            <a class="btn small" href="#/anatomy/${a.id}" data-anat style="margin-top:8px;padding:3px 8px;font-size:11.5px">Open the step-by-step anatomy →</a>
+          </div>
           <div class="res" data-res="${a.id}"></div>
         </label>`).join('')}</div>`).join('')}</div></div>
   <div class="grid g6" style="margin-top:16px" id="kpis"></div>
@@ -275,6 +288,16 @@ curl -i "${location.origin}/shop/api/products?id=3"      # normal request, allow
     if (!cb) return;
     LAB.sel = cb.checked ? [...new Set([...LAB.sel, cb.dataset.pick])] : LAB.sel.filter(x => x !== cb.dataset.pick);
     saveSel(LAB.sel); paintSel();
+  });
+  v.addEventListener('click', e => {
+    if (e.target.closest('[data-anat]')) { e.stopPropagation(); return; }
+    const b = e.target.closest('[data-exp]');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const body = v.querySelector(`[data-expbody="${b.dataset.exp}"]`);
+    const open = body.style.display === 'none';
+    body.style.display = open ? 'block' : 'none';
+    b.innerHTML = (open ? '▾' : '▸') + ' What it sends &amp; how it works';
   });
   v.addEventListener('click', e => {
     const p = e.target.closest('[data-preset]');
@@ -324,7 +347,7 @@ curl -i "${location.origin}/shop/api/products?id=3"      # normal request, allow
       if (S.alerts.length !== lastAlerts) {
         lastAlerts = S.alerts.length;
         const box = $('#msgs');
-        box.innerHTML = S.alerts.map(al => `<div class="bubble"><b>${al.tier === 'P1' ? '🔴' : al.tier === 'P2' ? '🟠' : '🔵'} ${esc(al.title)}</b><pre>${esc(al.lines.join('\n'))}</pre>${al.needsApproval ? approveBtn(al.action) : ''}<div class="t">${t(al.ts)} UTC</div></div>`).join('') || '<div class="empty">No alerts yet. They arrive here the moment the brain decides.</div>';
+        box.innerHTML = S.alerts.map(al => `<div class="bubble"><b>${al.tier === 'P1' ? '🔴' : al.tier === 'P2' ? '🟠' : '🔵'} ${esc(al.title)}</b><pre>${esc(al.lines.join('\n'))}</pre>${al.needsApproval ? approveBtn(al.action, al.kind) : ''}<div class="t">${t(al.ts)} UTC</div></div>`).join('') || '<div class="empty">No alerts yet. They arrive here the moment the brain decides.</div>';
         box.scrollTop = box.scrollHeight;
       }
       $('#clock').textContent = new Date().toISOString().slice(11, 16) + ' UTC';
@@ -426,6 +449,10 @@ function viewBrain() {
       <div class="panel"><header><h3>Active enforcement</h3></header><table class="t"><thead><tr><th>Type</th><th>Target</th><th>Expires</th><th></th></tr></thead><tbody id="enf"></tbody></table></div>
     </div>
   </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="panel"><header><h3>Virtual patches</h3><div class="grow"></div><a class="hint" href="#/anatomy/sqli">see one being derived →</a></header><div class="pad" id="vps"></div></div>
+    <div class="panel"><header><h3>Learned positive model</h3><div class="grow"></div><span class="hint" id="pm-h"></span></header><div class="scroll" style="max-height:300px"><table class="t"><thead><tr><th>Endpoint · parameter</th><th class="n">Samples</th><th>Class</th><th>Examples</th></tr></thead><tbody id="pm"></tbody></table></div></div>
+  </div>
   <div class="panel" style="margin-top:16px"><header><h3>Decision log</h3><div class="grow"></div><span class="hint">every action with the evidence that produced it</span></header><div class="scroll" style="max-height:520px"><table class="t"><thead><tr><th>#</th><th>Time</th><th>Tier</th><th>Decision</th><th>Target</th><th>Incident</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody id="log"></tbody></table></div></div>`;
   v.addEventListener('click', async e => {
     const b = e.target.closest('[data-unblock]');
@@ -446,6 +473,14 @@ function viewBrain() {
       for (const [k, exp] of Object.entries(S.brain.blocked_net || {})) rows.push(['Network block', k, exp]);
       for (const [k, exp] of Object.entries(S.brain.challenged || {})) rows.push(['Challenge (fingerprint)', k, exp]);
       for (const k of S.brain.watch || []) rows.push(['Watchlist', k, 0]);
+      for (const [k, exp] of Object.entries(S.brain.rate_limited || {})) rows.push(['Rate limit', k, exp]);
+      for (const [k, exp] of Object.entries(S.brain.protected || {})) rows.push(['Protected account', 'account:' + k, exp]);
+      const vps = S.brain.patches || [];
+      $('#vps').innerHTML = vps.length ? vps.map(p => `<div class="an-patch ${p.active ? 'on' : ''}"><div class="hd"><b class="mono">${esc(p.id)}</b><span class="pill ${p.active ? 'ok' : 'warn'}">${p.active ? 'active' : 'awaiting approval'}</span><span class="grow"></span><span class="faint mono">refused ${p.refused}</span></div><div class="mono" style="margin:6px 0">${esc(p.rule)}</div><div class="faint" style="font-size:12px">learned from ${p.learned_from} benign requests · trigger: ${esc(p.trigger)}</div></div>`).join('')
+        : '<div class="faint" style="font-size:12.5px">None in this run. When a parameter is attacked, the brain derives a positive-security rule from what benign traffic sent there. It applies the rule to every source when all learned values fit (at least 12 of them), and otherwise asks a human.</div>';
+      const cls = c => { for (const k of ['integer', 'slug', 'email', 'relative-path']) if (c.counts && c.counts[k] === c.n) return k; return ''; };
+      $('#pm-h').textContent = `baseline ${S.brain.baseline || 0} benign requests + live traffic · ${S.brain.owned || 0} sessions with learned orders`;
+      $('#pm').innerHTML = (S.brain.profiles || []).map(p => `<tr><td class="mono">${esc(p.key)}</td><td class="n">${p.n}</td><td>${cls(p) ? `<span class="pill info">${cls(p)}</span>` : '<span class="faint">free text (not patchable)</span>'}</td><td class="mono faint trunc" style="max-width:220px">${esc(p.sample.join(' · '))}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Nothing learned yet.</td></tr>';
       const canWrite = S.me && S.me.role !== 'demo';
       $('#enf').innerHTML = rows.map(([a, b, c]) => `<tr><td>${a}</td><td class="mono">${esc(b)}</td><td class="mono faint">${c ? t(c) + ' UTC' : '—'}</td><td>${c && canWrite ? `<button class="btn small" data-unblock="${esc(b)}">Roll back</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Nothing enforced.</td></tr>';
       $('#log').innerHTML = S.actions.slice().reverse().map(a => `<tr><td class="mono faint">${a.id}</td><td class="mono">${t(a.ts)}</td><td><span class="pill ${a.tier.toLowerCase()}">${a.tier}</span></td><td><b>${esc(a.kind)}</b>${a.needs_approval ? ' <span class="pill warn">needs approval</span>' : ''}</td><td class="mono">${esc(a.target)}</td><td class="mono">${a.incident ? `<a href="#/incidents/${a.incident}">${a.incident}</a>` : ''}</td><td class="mono">${a.confidence ? a.confidence.toFixed(3) : ''}</td><td class="muted" style="font-size:12px">${esc(a.reason)}${(a.evidence || []).map(x => '<br>• ' + esc(x)).join('')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No decisions yet.</td></tr>';

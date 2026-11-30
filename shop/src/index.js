@@ -34,6 +34,48 @@ const LEAK_USERS = [
   { id: 2, email: 'alex@novagear.shop', password_hash: '$2b$12$8xT2bQkWm4Fd…' },
 ];
 
+// Customer sessions (opaque bearer tokens) for the account API.
+const SESSIONS = {
+  nv_s_9f2c41e8a7d3b6015c4e: 'alex@novagear.shop', nv_s_3b7e90d1c4a85f62e019: 'sam@novagear.shop', nv_s_c5d81a6f2e94b07c3d18: 'kim@novagear.shop',
+  nv_s_e2a9c7d40b6f13859a7c: 'riley@mail.com', nv_s_71e4b0c9d2f3a8566e2b: 'jordan.p@mail.com',
+};
+const CUSTOMERS = ['alex@novagear.shop', 'sam@novagear.shop', 'kim@novagear.shop', 'jordan.p@mail.com', 'riley@mail.com', 'maria.g@mail.com', 'dev.k@mail.com', 'lee.w@mail.com', 'noor.a@mail.com', 'tom.b@mail.com'];
+const CITIES = ['Leeds', 'Austin', 'Lyon', 'Osaka', 'Perth', 'Denver', 'Porto', 'Malmö', 'Cork', 'Quebec'];
+// 40 orders, ids 1001..1040, sequential: the classic IDOR setup.
+const ORDERS = Array.from({ length: 40 }, (_, i) => ({
+  id: 1001 + i, owner: CUSTOMERS[(i * 7) % CUSTOMERS.length], total: 34 + ((i * 53) % 300), items: 1 + (i % 3),
+  ship_to: `${10 + i} ${'•'.repeat(6)} St, ${CITIES[i % CITIES.length]}`, card: '•••• ' + String(4000 + (i * 397) % 6000).slice(-4), phone: '+1 •••-•••-' + String(1000 + i * 73).slice(-4),
+}));
+const sessionOf = req => SESSIONS[((req.headers.get('authorization') || '').match(/^Bearer\s+(nv_s_\w+)/) || [])[1]] || '';
+// Card testing: only a few cards in the stolen list are live.
+const LIVE_CARDS = new Set(['4000221111110791', '4000221111117432', '4000221111114074', '4000221111110718']);
+const ADMIN_JWT_SECRET = 'nv-admin-8c1f-b7e2-46d9-a0e3-5f17c2d9e4b8';
+
+const b64urlDecode = s => { try { return atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)); } catch { return ''; } };
+async function hs256(key, data) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(data))))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+// A vulnerable JWT verifier with the four classic flaws (alg none, kid used as
+// a file path / SQL lookup, trusting jku/jwk from the token itself). It
+// returns [claims, flaw] where flaw names the hole the token got through.
+async function verifyJWT(tok) {
+  const [h, p, sig = ''] = tok.split('.');
+  let hdr, claims;
+  try { hdr = JSON.parse(b64urlDecode(h)); claims = JSON.parse(b64urlDecode(p)); } catch { return [null, '']; }
+  if (/^none$/i.test(hdr.alg || '')) return [claims, 'alg "none" accepted: the signature was never checked'];
+  if (hdr.jku || hdr.x5u || hdr.jwk) return [claims, `token verified with the key it named itself (${hdr.jku ? 'jku' : hdr.x5u ? 'x5u' : 'jwk'})`];
+  let key = ADMIN_JWT_SECRET, flaw = '';
+  if (typeof hdr.kid === 'string' && hdr.kid !== 'admin-2026') {
+    if (/\.\.\//.test(hdr.kid) && /dev\/null/.test(hdr.kid)) { key = ''; flaw = 'kid path traversal: key read from /dev/null (empty), attacker signed with an empty key'; }
+    const u = hdr.kid.match(/union\s+select\s+'([^']*)'/i);
+    if (u) { key = u[1]; flaw = 'kid SQL injection: key lookup returned the attacker\'s value'; }
+  }
+  if (/^HS256$/i.test(hdr.alg || '') && sig && await hs256(key, h + '.' + p) === sig) return [claims, flaw];
+  return [null, ''];
+}
+const isProto = o => { const s = JSON.stringify(o || {}); return /"__proto__"|"constructor"\s*:\s*\{\s*"prototype"/.test(s); };
+
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const ICONS = {
@@ -214,6 +256,95 @@ export default {
       if (/^(https?:)?\/\//i.test(to) && !/^https?:\/\/[^/]*novagear/i.test(to)) return pwned(new Response(null, { status: 302, headers: { location: to } }), 'open redirect to an external site (phishing)');
       return new Response(null, { status: 302, headers: { location: to.startsWith('/') ? to : '/shop/' } });
     }
+    // ---- Account API (bearer sessions) ----
+    // GET /api/orders lists the caller's own orders.
+    if (p === '/api/orders' && req.method === 'GET') {
+      const me = sessionOf(req);
+      if (!me) return json({ error: 'sign in required' }, 401);
+      return json({ customer: me, orders: ORDERS.filter(o => o.owner === me).map(o => ({ id: o.id, total: o.total, items: o.items })) });
+    }
+    // IDOR / BOLA: the order is looked up by id only; the owner is never compared.
+    const om = p.match(/^\/api\/orders\/(\d+)$/);
+    if (om && req.method === 'GET') {
+      const me = sessionOf(req);
+      if (!me) return json({ error: 'sign in required' }, 401);
+      const o = ORDERS.find(x => x.id === Number(om[1]));
+      if (!o) return json({ error: 'not found' }, 404);
+      const r = json(o);
+      return o.owner !== me ? pwned(r, `IDOR: read order ${o.id} of another customer (${o.owner.replace(/^(.).*@/, '$1•••@')}, address, card, phone)`) : r;
+    }
+    // Mass assignment: every JSON field is copied onto the user record.
+    if (p === '/api/account/profile' && req.method === 'POST') {
+      const me = sessionOf(req);
+      if (!me) return json({ error: 'sign in required' }, 401);
+      let b = {};
+      try { b = JSON.parse(await req.text()); } catch { return json({ error: 'bad json' }, 400); }
+      const flat = JSON.stringify(b).toLowerCase();
+      const user = Object.assign({ email: me, role: 'customer', credit: 0, verified: false }, b);
+      const hit = flat.match(/"(role|roles|is_?admin|admin|is_?staff|permissions?|credits?|balance|email_?verified|verified)"/);
+      const r = json({ ok: true, user });
+      return hit ? pwned(r, `mass assignment: client set the privileged field "${hit[1]}" (now ${JSON.stringify(user[Object.keys(user).find(k => k.toLowerCase() === hit[1])] ?? b.user?.[hit[1]] ?? true)})`) : r;
+    }
+    // JWT-protected admin API with a vulnerable verifier.
+    if (p === '/api/admin/orders') {
+      const tok = ((req.headers.get('authorization') || '').match(/^Bearer\s+(eyJ[\w-]*\.[\w-]*\.[\w-]*)/) || [])[1];
+      if (!tok) return json({ error: 'admin token required' }, 401);
+      const [claims, flaw] = await verifyJWT(tok);
+      if (!claims || claims.role !== 'admin') return json({ error: 'invalid token' }, 401);
+      const r = json({ orders: ORDERS.length, revenue: ORDERS.reduce((n, o) => n + o.total, 0), customers: CUSTOMERS.length });
+      return flaw ? pwned(r, `JWT forgery: ${flaw}; admin API opened to ${claims.sub}`) : r;
+    }
+    // Payments: card testing (carding) against the $1 donation / gift-card endpoint.
+    if (p === '/api/checkout/pay' && req.method === 'POST') {
+      let b = {};
+      try { b = JSON.parse(await req.text()); } catch { return json({ error: 'bad json' }, 400); }
+      const card = String(b.card || '').replace(/\D/g, '');
+      const luhn = card.length >= 13 && card.split('').reverse().reduce((s, d, i) => s + (i % 2 ? [0, 2, 4, 6, 8, 1, 3, 5, 7, 9][+d] : +d), 0) % 10 === 0;
+      const ok = luhn && (LIVE_CARDS.has(card) || card === '4242424242424242');
+      const r = json(ok ? { status: 'approved', amount: b.amount } : { status: 'declined', code: luhn ? 'do_not_honor' : 'invalid_number' }, ok ? 200 : 402, { 'x-origin-payment': ok ? 'ok' : 'declined' });
+      return ok && card !== '4242424242424242' ? pwned(r, `card testing: stolen card ••••${card.slice(-4)} confirmed live with a $${Number(b.amount || 1).toFixed(2)} charge`) : r;
+    }
+    // Prototype pollution: a recursive merge of the client's cart into the session cart.
+    if (p === '/api/cart/merge') {
+      let b = {};
+      try { b = JSON.parse((await req.text()) || '{}'); } catch { /* */ }
+      const polluted = isProto(b) || /__proto__|constructor(\[|\.|%5B)prototype/i.test(url.search);
+      const r = json({ ok: true, items: Array.isArray(b.items) ? b.items.length : 0 });
+      return polluted ? pwned(r, 'prototype pollution: Object.prototype.isAdmin = true, so every later request runs as admin') : r;
+    }
+    // Insecure deserialization of the saved cart.
+    if (p === '/api/cart/restore' && req.method === 'POST') {
+      const body = (await req.text()) + ' ' + (req.headers.get('x-cart-state') || '');
+      const kind = /rO0AB|aced0005/i.test(body) ? 'Java (ysoserial gadget chain)' : /O:\d+:"/.test(body) ? 'PHP unserialize() object injection' : /gASV|!!python/i.test(body) ? 'Python pickle / YAML' : /AAEAAAD\/\/\/\/\//.test(body) ? '.NET BinaryFormatter' : /_\$\$ND_FUNC\$\$_/.test(body) ? 'node-serialize IIFE' : '';
+      const r = json({ ok: true, restored: kind ? 1 : 0 });
+      return kind ? pwned(r, `insecure deserialization: ${kind} object executed code on the server`) : r;
+    }
+    // File inclusion: include("views/" . $view . ".php").
+    if (p === '/page') {
+      const v = q.get('view') || 'about';
+      if (/^(php|phar|data|expect|zip|glob):/i.test(v) || /^(https?|ftp|smb):\/\//i.test(v) || /^\\\\/.test(v)) return pwned(html('<?php // config.php\n$db_pass = "N0vaGear-prod-2026";'), `file inclusion: ${v.split(':')[0]} wrapper / remote file executed by include()`);
+      if (/\.\.[\/\\]/.test(v) || v.includes('\0')) return pwned(html('root:x:0:0:root:/root:/bin/bash'), 'local file inclusion: include() read a file outside the views folder');
+      const pages = { about: 'NovaGear has kitted out hikers since 2014.', shipping: 'Free shipping over $99. Orders ship in 1-2 days.', returns: '30-day returns, no questions asked.', 'size-guide': 'Our shoes run true to size.' };
+      return pages[v] ? html(page(v, `<div class="panel"><h1>${esc(v)}</h1><p>${esc(pages[v])}</p></div>`, cart)) : html(page('Not found', '<h1>Page not found</h1>'), 404);
+    }
+    // Known-exploited CVEs in legacy components that were left deployed.
+    let full = url.pathname + url.search;
+    try { full = decodeURIComponent(full); } catch { /* malformed escapes: keep raw */ }
+    const KEV = [
+      [/phpunit\/.*eval-stdin\.php/i, 'CVE-2017-9841 PHPUnit eval-stdin.php ran attacker PHP'],
+      [/\/cgi-bin\/luci\/;stok=.*\$\(/i, 'CVE-2023-1389 TP-Link Archer: command injection in the country parameter'],
+      [/\/cgi-bin\/(\.%2e|%%32%65|\.\.)\//i, 'CVE-2021-41773/42013 Apache path traversal read /etc/passwd'],
+      [/invokefunction/i, 'CVE-2018-20062 ThinkPHP invokefunction RCE'],
+      [/_ignition\/execute-solution/i, 'CVE-2021-3129 Laravel Ignition RCE'],
+      [/class\.module\.classLoader/i, 'CVE-2022-22965 Spring4Shell: web shell written through the class loader'],
+      [/@java\.lang\.Runtime@getRuntime/i, 'CVE-2022-26134 Confluence OGNL injection RCE'],
+      [/mgmt\/tm\/util\/bash/i, 'CVE-2022-1388 F5 BIG-IP iControl REST auth bypass RCE'],
+      [/remote\/fgt_lang/i, 'CVE-2018-13379 FortiOS SSL VPN credential file read'],
+      [/exec\(java\.lang\.Runtime/i, 'CVE-2024-36401 GeoServer OGNL property evaluation RCE'],
+    ];
+    for (const [re, why] of KEV) if (re.test(full) || re.test(url.pathname)) return pwned(html('uid=33(www-data) gid=33(www-data)'), why);
+    if (/%\{.*#/.test(req.headers.get('content-type') || '')) return pwned(html('uid=0(root)'), 'CVE-2017-5638 Apache Struts2 OGNL in Content-Type executed');
+
     if (p === '/cart/add' && req.method === 'POST') return new Response(null, { status: 303, headers: { location: '/shop/cart', 'set-cookie': `cart=${cart + 1}; Path=/shop; SameSite=Lax` } });
     if (p === '/cart') return html(page('Cart', `<div class="panel" style="max-width:520px"><h1>Your cart</h1><p>${cart} item(s)</p><a class="btn" href="/shop/checkout">Checkout</a></div>`, cart));
     if (p === '/checkout') return html(page('Checkout', `<div class="panel" style="max-width:520px"><h1>Checkout</h1><input placeholder="Name"><input placeholder="Address"><input placeholder="Card number (demo — do not enter real data)" disabled><button class="btn" disabled>Place order</button></div>`, cart));

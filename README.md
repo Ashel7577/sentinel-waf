@@ -38,7 +38,38 @@ The lab also found real gaps, which were fixed and turned into tests:
 - **Botnet DDoS and scraping:** both were missed at first; the brain's thresholds were tuned from the measured rates.
 - **Monitor-only mode:** a bug made the brain repeat its decision on every request; fixed.
 
-One gap remains and is shown openly in the console: **open redirect has no signature yet**. CI runs every attack against the Worker on each push.
+Open redirect is the one that still sneaks through, and honestly there's no clean way to write a signature for it: a link to some other site looks exactly like a normal value. So the first request gets in. But the brain notices the shop just bounced someone off-site, locks `?url` down to same-site paths for everyone, and the next four tries bounce off. CI runs every attack against the Worker on each push.
+
+### Attack anatomy (v1.3): watch one attack, one request at a time
+
+The attack lab is great for the big picture, but if you actually know security you want to see the details. What exactly got sent? Which check caught it? Why did the brain decide to block, and when? That's what the **Attack anatomy** page is for.
+
+Pick an attack and hit Replay. Its real requests go through the exact same pipeline the live sensor uses, but in a separate sandbox brain, so you can poke at it as much as you like without messing up the live run. Click any request and you get:
+
+- **What Sentinel actually received**, then how it got decoded step by step (`%252f` → `%2f` → `/`), which checks ran on each part, and every rule that fired with its score against the block line of 5.
+- **Who stopped it**: the brain, a virtual patch, the ownership check, the signatures, or nobody (then you see what the shop answered and whether the attack worked).
+- **What the brain was thinking**: a chart of its confidence climbing towards the watch / challenge / block lines, and every decision with the evidence behind it.
+- **Did it stick?** The *fresh attacker* button sends the attack again from an address the brain has never seen. Blocking the original IP can't help there, so if it still gets stopped you know the fix is real.
+- **The bug and the fix**: the sloppy code the shop is pretending to run, how you'd fix it properly, and where it sits in OWASP 2025 / CWE / CAPEC. There's also a line on what's still risky.
+
+**Virtual patching** is the new trick that does the "fixing" part. While normal people shop, the brain quietly learns what each parameter looks like. `/api/products?id`, for example, has only ever been a number. When someone starts attacking a parameter, the brain locks that shape in for everyone, so even a payload no signature has seen before gets turned away. It won't do this alone unless it's seen at least 12 normal values and they all fit; otherwise it asks you to approve first. On top of that there's an **ownership check**: if you ask for an order your session was never shown, you don't get it (that's the classic IDOR / BOLA bug).
+
+Here's what the sandbox showed with protection on, including the fresh-attacker check:
+
+| Attack | Who stopped it | What got locked down | Fresh attacker got in |
+|---|---|---|---|
+| SQL injection | 3 signatures, 2 virtual patch, 16 brain | `?id` must be a number | 0 / 4 |
+| OS command injection | 2 signatures, 2 virtual patch, 8 brain | `?host` must be a plain name | 0 / 4 |
+| Open redirect | first one got through, then 4 brain | `?url` must stay on the site | 0 / 4 |
+| Path traversal | 6 signatures, 6 brain | patch waiting for your OK (only 11 samples learned) | 0 / 4 |
+| Password brute force | 10 wrong guesses reached the shop, then 50 brain | admin account protected, source blocked | 0 / 4 |
+
+To try it: open the console, go to **Attack anatomy** in the sidebar (or hit "Open the step-by-step anatomy" on any attack card), choose an attack, and press Replay. Flip to protection OFF if you want to see the damage it does to an unprotected shop.
+
+| | |
+|---|---|
+| ![SQL injection anatomy](docs/v1.3/1-anatomy-sqli.png) | ![Open redirect anatomy](docs/v1.3/2-anatomy-redirect.png) |
+| ![Brute force anatomy](docs/v1.3/3-anatomy-bruteforce.png) | ![Virtual patches](docs/v1.3/4-brain-virtual-patches.png) |
 
 ### The SOC console
 

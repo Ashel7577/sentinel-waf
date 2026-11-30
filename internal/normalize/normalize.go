@@ -238,3 +238,29 @@ func hexVal(h string) (int, bool) {
 	}
 	return v, true
 }
+
+// Step is one stage of normalization, for explaining a verdict.
+type Step struct {
+	Stage string `json:"stage"`
+	Value string `json:"value"`
+}
+
+// Trace returns every intermediate form Value goes through: each decoding
+// pass that changed the string, then the canonical form. The last Value is
+// always identical to Value(s).
+func Trace(s string) []Step {
+	out := []Step{{Stage: "raw", Value: s}}
+	prev := s
+	for i := 0; i < maxPasses; i++ {
+		cur := decodeOnce(prev)
+		if cur == prev {
+			break
+		}
+		out = append(out, Step{Stage: "decode pass " + string(rune('1'+i)), Value: cur})
+		prev = cur
+	}
+	if c := canonical(prev); c != prev {
+		out = append(out, Step{Stage: "canonical (lower-case, NUL/whitespace folded, confusables mapped)", Value: c})
+	}
+	return out
+}

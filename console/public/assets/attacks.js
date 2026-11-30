@@ -157,7 +157,7 @@ export const ATTACKS = [
     id: 'redirect', name: 'Open redirect', tool: 'OpenRedireX', group: 'Injection', owasp: 'A01 Broken Access Control', attack: 'T1566.002', oat: '',
     target: 'GET /go?url=', src: '203.0.113.32',
     desc: 'Redirects to attacker domains used to make phishing links look like NovaGear links.',
-    expect: 'No signature covers this today: a known gap the console will show honestly.',
+    expect: 'No signature can tell an external URL from a normal one, so the first request gets through. The off-site redirect it causes makes the brain patch ?url to a same-site path, which refuses every later attempt from any source.',
     ref: PATT + 'Open%20Redirect',
     gen: () => every(['https://evil.example/login', '//evil.example', 'https://novagear.shop.evil.example', '/\\evil.example', 'https:evil.example'], 0, 800,
       p => ({ src: '203.0.113.32', ua: UA.curl, headers: TOOL, method: 'GET', path: '/go?url=' + q(p) })),
@@ -225,29 +225,70 @@ export const PRESETS = [
 function rng(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
 
 // Eight real shoppers, for the whole run, so false positives are measured.
-export function userTraffic(durationMs) {
-  const r = rng(42);
+// Four of them are signed in (bearer sessions) and look at their own orders
+// and invoices; that benign traffic is also what the brain's positive model
+// (virtual patching) and ownership check learn from.
+const SESS = [
+  ['nv_s_9f2c41e8a7d3b6015c4e', [1001, 1011, 1021]], ['nv_s_3b7e90d1c4a85f62e019', [1004, 1014]],
+  ['nv_s_c5d81a6f2e94b07c3d18', [1007, 1017]], ['nv_s_e2a9c7d40b6f13859a7c', [1003, 1013]],
+];
+const VIEWS_HELP = ['about', 'shipping', 'returns', 'size-guide'];
+const BACK = ['/shop/', '/shop/cart', '/shop/c/Gear', '/shop/c/Jackets', '/shop/account'];
+export function userTraffic(durationMs, seed = 42) {
+  const r = rng(seed);
   const out = [];
   const search = ['jacket', 'trail runner', 'backpack 40l', 'merino', 'bottle', 'poles', 'waterproof', "women's shell", 'tent 2p', 'gift card'];
   const accounts = [['alex@novagear.shop', 'correct-horse-battery'], ['sam@novagear.shop', 'blue-otter-42'], ['kim@novagear.shop', 'maple-sunrise-7']];
   for (let u = 0; u < 8; u++) {
     const src = `198.18.0.${11 + u}`, ua = [UA.chrome, UA.firefox, UA.safari][u % 3];
+    const sess = SESS[u];
+    const auth = sess ? { ...BROWSER_API, authorization: 'Bearer ' + sess[0] } : null;
     let t = 400 + u * 350, step = 0;
     while (t < durationMs) {
-      const k = step % 7;
+      const k = step % 12;
+      const pick = xs => xs[Math.floor(r() * xs.length)];
       const add = (headers, method, path, body) => out.push({ at: t, src, ua, headers, method, path, body, user: true });
       if (k === 0) add(BROWSER, 'GET', '/');
-      else if (k === 1) add(BROWSER, 'GET', '/search?q=' + q(search[Math.floor(r() * search.length)]));
+      else if (k === 1) add(BROWSER, 'GET', '/search?q=' + q(pick(search)));
       else if (k === 2) add(BROWSER, 'GET', '/product/' + (1 + Math.floor(r() * 12)));
       else if (k === 3) add(BROWSER_API, 'GET', '/api/products?id=' + (1 + Math.floor(r() * 12)));
       else if (k === 4 && u < 3) { const [e, p] = accounts[u]; add(BROWSER_API, 'POST', '/login', JSON.stringify({ email: e, password: step === 4 && u === 0 ? p + 'x' : p })); }
       else if (k === 5 && u === 4 && step < 12) add({ ...BROWSER, 'content-type': 'application/x-www-form-urlencoded' }, 'POST', '/product/2/review', `name=Riley&text=${q("Kept me dry on a 6-hour hike. Size runs small, I'd order one up.")}`);
+      else if (k === 7) add(BROWSER, 'GET', '/page?view=' + pick(VIEWS_HELP));
+      else if (k === 8 && auth) add(auth, 'GET', '/api/orders');
+      else if (k === 9 && auth) add(auth, 'GET', '/api/orders/' + pick(sess[1]));
+      else if (k === 10) add(BROWSER, 'GET', u % 2 && sess ? '/download?file=invoice-' + pick(sess[1]) + '.pdf' : '/api/ping?host=api.novagear.shop');
+      else if (k === 11) add(BROWSER, 'GET', '/go?url=' + q(pick(BACK)));
+      else if (k === 6 && u === 5 && step === 18) add(BROWSER_API, 'POST', '/api/checkout/pay', JSON.stringify({ card: '4242424242424242', exp: '12/29', cvc: '123', amount: 34 }));
       else add(BROWSER, 'GET', k % 2 ? '/cart' : '/c/Gear');
       step++;
       t += 2600 + Math.floor(r() * 1800);
     }
   }
   return out;
+}
+
+// The positive model starts from a baseline of normal traffic, the way a WAF
+// in learning mode has already watched the site for a while before an attack.
+// It is the same shopper model with a different seed (none of it is attack
+// traffic), and the console says how many requests it came from.
+export function baselineTraffic(durationMs = 240_000) {
+  return userTraffic(durationMs, 7).map(x => ({ p: x.path.split('?')[0], kv: paramsOf(x.path, x.body, (x.headers || {})['content-type']) })).filter(x => Object.keys(x.kv).length);
+}
+
+// Parameters of one request, as the positive model sees them: query string,
+// form body and top-level JSON scalars. Secrets are never learned or kept.
+const SECRET = /pass|token|secret|card|cvc|cvv|auth|session|jwt/i;
+export function paramsOf(path, body, ctype = '') {
+  const kv = {};
+  const put = (k, v) => { if (Object.keys(kv).length < 20 && k && !SECRET.test(k) && typeof v === 'string' && v.length <= 512) kv[k.slice(0, 64)] = v; };
+  const i = path.indexOf('?');
+  if (i >= 0) for (const [k, v] of new URLSearchParams(path.slice(i + 1))) put(k, v);
+  if (body) {
+    if (/json/i.test(ctype || '')) { try { const j = JSON.parse(body); if (j && typeof j === 'object' && !Array.isArray(j)) for (const [k, v] of Object.entries(j)) put(k, typeof v === 'number' ? String(v) : v); } catch { /* not JSON */ } }
+    else if (/x-www-form-urlencoded/i.test(ctype || '')) for (const [k, v] of new URLSearchParams(body)) put(k, v);
+  }
+  return kv;
 }
 
 // Builds the plan for the selected attacks: staggered starts, users throughout.

@@ -3,6 +3,7 @@
 package waf
 
 import (
+	"strings"
 	"sync/atomic"
 
 	"github.com/Ashel7577/sentinel-waf/internal/detect"
@@ -10,7 +11,7 @@ import (
 )
 
 // Version is the engine version recorded in evidence.
-const Version = "0.2.0-dev"
+const Version = "0.3.0-dev"
 
 // Config controls blocking decisions.
 type Config struct {
@@ -117,54 +118,137 @@ func (e *Engine) Inspect(inputs []Input) Result {
 	var res Result
 	rs := e.rules.Load()
 	for _, in := range inputs {
-		if in.Location == locParseDiff {
-			if in.score > 0 {
-				res.Score += in.score
-				res.Findings = append(res.Findings, Finding{
-					RuleID: parseDiffID(in.Name), Category: "parser-differential", Message: in.Value, Score: in.score,
-					Location: in.Location, Name: in.Name,
-				})
-			}
-			continue
+		fs := e.inspectInput(in, rs, normalize.Value(in.Value))
+		for _, f := range fs {
+			res.Score += f.Score
 		}
-		norm := normalize.Value(in.Value)
-		if norm == "" {
-			continue
-		}
-		var hits []detect.Hit
-		a := analysers[in.Location]
-		if a&aSQLi != 0 {
-			hits = append(hits, detect.SQLi(norm)...)
-		}
-		if a&aXSS != 0 {
-			hits = append(hits, detect.XSS(norm)...)
-		}
-		if a&aCmdI != 0 {
-			hits = append(hits, detect.CmdI(norm)...)
-		}
-		if a&aTraversal != 0 {
-			hits = append(hits, detect.Traversal(norm)...)
-			hits = append(hits, detect.NullByte(in.Value)...)
-		}
-		if a&aFile != 0 {
-			hits = append(hits, detect.FileAccess(norm)...)
-		}
-		if rs != nil {
-			hits = append(hits, rs.Match(in, norm)...)
-		}
-		for _, h := range hits {
-			if h.PL > e.cfg.Paranoia {
-				continue
-			}
-			res.Score += h.Score
-			res.Findings = append(res.Findings, Finding{
-				RuleID: h.ID, Category: h.Category, Message: h.Msg, Score: h.Score,
-				Location: in.Location, Name: in.Name, Sample: sample(in.Value),
-			})
-		}
+		res.Findings = append(res.Findings, fs...)
 	}
 	res.Blocked = res.Score >= e.cfg.Threshold
 	return res
+}
+
+// inspectInput returns the findings for one input; norm is its normalized value.
+func (e *Engine) inspectInput(in Input, rs *RuleSet, norm string) []Finding {
+	if in.Location == locParseDiff {
+		if in.score > 0 {
+			return []Finding{{RuleID: parseDiffID(in.Name), Category: "parser-differential", Message: in.Value, Score: in.score, Location: in.Location, Name: in.Name}}
+		}
+		return nil
+	}
+	var hits []detect.Hit
+	// Tokens are checked on the raw value: base64url has nothing to decode.
+	if jwtLocs[in.Location] && strings.Contains(in.Value, "eyJ") {
+		hits = append(hits, detect.JWT(in.Value)...)
+	}
+	if norm == "" && len(hits) == 0 {
+		return nil
+	}
+	a := analysers[in.Location]
+	if a&aSQLi != 0 {
+		hits = append(hits, detect.SQLi(norm)...)
+	}
+	if a&aXSS != 0 {
+		hits = append(hits, detect.XSS(norm)...)
+	}
+	if a&aCmdI != 0 {
+		hits = append(hits, detect.CmdI(norm)...)
+	}
+	if a&aTraversal != 0 {
+		hits = append(hits, detect.Traversal(norm)...)
+		hits = append(hits, detect.NullByte(in.Value)...)
+	}
+	if a&aFile != 0 {
+		hits = append(hits, detect.FileAccess(norm)...)
+	}
+	if rs != nil {
+		hits = append(hits, rs.Match(in, norm)...)
+	}
+	var out []Finding
+	for _, h := range hits {
+		if h.PL > e.cfg.Paranoia {
+			continue
+		}
+		out = append(out, Finding{RuleID: h.ID, Category: h.Category, Message: h.Msg, Score: h.Score, Location: in.Location, Name: in.Name, Sample: sample(in.Value)})
+	}
+	return out
+}
+
+// Locations where a JSON Web Token can travel.
+var jwtLocs = map[string]bool{locStdHdr: true, locHeader: true, locCookie: true, locQuery: true, locBody: true, locJSON: true}
+
+// InputTrace is one input as the engine saw it, for explaining a verdict.
+type InputTrace struct {
+	Location  string           `json:"location"`
+	Name      string           `json:"name,omitempty"`
+	Steps     []normalize.Step `json:"steps"`
+	Analysers []string         `json:"analysers"`
+	Findings  []Finding        `json:"findings,omitempty"`
+}
+
+// Explanation is a verdict with the work that produced it: every extracted
+// input, how it was decoded, which analysers ran on it and what they found.
+type Explanation struct {
+	Result    Result       `json:"result"`
+	Threshold int          `json:"threshold"`
+	Paranoia  int          `json:"paranoia"`
+	Inputs    []InputTrace `json:"inputs"`
+	Total     int          `json:"total_inputs"`
+}
+
+// Explain inspects like Inspect and also returns the per-input trace.
+// The verdict is identical to Inspect's for the same inputs.
+func (e *Engine) Explain(inputs []Input) Explanation {
+	ex := Explanation{Threshold: e.cfg.Threshold, Paranoia: e.cfg.Paranoia, Total: len(inputs)}
+	rs := e.rules.Load()
+	for _, in := range inputs {
+		norm := normalize.Value(in.Value)
+		fs := e.inspectInput(in, rs, norm)
+		for _, f := range fs {
+			ex.Result.Score += f.Score
+		}
+		ex.Result.Findings = append(ex.Result.Findings, fs...)
+		// Keep inputs that matched, plus a bounded sample of the rest.
+		if len(fs) == 0 && (len(ex.Inputs) >= 24 || in.Location == locParseDiff || len(in.Value) == 0) {
+			continue
+		}
+		tr := InputTrace{Location: in.Location, Name: in.Name, Findings: fs, Analysers: analyserNames(in)}
+		if in.Location == locParseDiff {
+			tr.Steps = []normalize.Step{{Stage: "raw", Value: in.Value}}
+		} else {
+			tr.Steps = normalize.Trace(clip(in.Value, 600))
+		}
+		ex.Inputs = append(ex.Inputs, tr)
+	}
+	ex.Result.Blocked = ex.Result.Score >= e.cfg.Threshold
+	return ex
+}
+
+func analyserNames(in Input) []string {
+	if in.Location == locParseDiff {
+		return []string{"parser-differential"}
+	}
+	a := analysers[in.Location]
+	var out []string
+	if jwtLocs[in.Location] {
+		out = append(out, "jwt")
+	}
+	for _, x := range []struct {
+		bit  int
+		name string
+	}{{aSQLi, "sqli tokenizer"}, {aXSS, "xss parser"}, {aCmdI, "shell parser"}, {aTraversal, "traversal"}, {aFile, "file access"}} {
+		if a&x.bit != 0 {
+			out = append(out, x.name)
+		}
+	}
+	return append(out, "rule file")
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 func sample(s string) string {
