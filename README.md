@@ -10,7 +10,7 @@
 
 ### The attack lab (v1.1)
 
-The target is **NovaGear**, a small shop that runs as its own Cloudflare Worker with **no public address**. Sentinel reaches it over a private service binding, the way a WAF sits in front of an origin. The shop is vulnerable on purpose and reports when an attack actually succeeds, so the console can tell "blocked" from "got through and worked".
+The target is **NovaGear**, a small shop that runs as its own Cloudflare Worker with **no public address**. Sentinel reaches it over a private service binding, the way a WAF sits in front of an origin. The shop is a genuinely vulnerable security-training target (the DVWA / OWASP Juice Shop idea): the headline attacks really execute against throwaway, fake-data structures — SQL injection runs on a real SQLite database, command injection on a tiny shell emulator, path traversal on an in-memory filesystem, NoSQL injection on a real operator matcher, and XSS is reflected or stored unescaped — so a breach is real ground truth, not pattern matching. It reports each breach to the console, which is how it tells "blocked" from "got through and worked". All data is fake and the shop is reachable only through Sentinel.
 
 The lab has 18 attacks with real payloads, each mapped to OWASP, MITRE ATT&CK and the tool it imitates:
 
