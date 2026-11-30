@@ -4,11 +4,13 @@
 
 ## Live demo: attack it, then watch it defend itself
 
-**Walkthrough with screenshots:** [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md)
+**User handbook (every feature, with screenshots):** [docs/HANDBOOK.md](docs/HANDBOOK.md) · **Download and run it yourself:** [latest release](https://github.com/Ashel7577/sentinel-waf/releases/latest) for Windows, macOS and Linux (x86-64 and ARM64), plus a ready-to-deploy console bundle · [Walkthrough](docs/WALKTHROUGH.md)
 
-**Console:** https://sentinel-soc.natziai.workers.dev · sign in with `demo` / `sentinel-demo`, open the **Attack lab**, pick attacks, choose **protection ON or OFF**, and launch.
+**Console:** https://sentinel-soc.natziai.workers.dev · sign in with `demo` / `sentinel-demo`, open the **Attack lab**, choose an attack, set **protection ON or OFF**, run it, and watch the defence pipeline (attacker → Cloudflare edge → engine → brain → shop) fill in live.
 
-### The attack lab (v1.1)
+![Attack lab: SQL injection with protection ON](docs/handbook/06-lab-stopped-on.png)
+
+### The attack lab
 
 The target is **NovaGear**, a small shop that runs as its own Cloudflare Worker with **no public address**. Sentinel reaches it over a private service binding, the way a WAF sits in front of an origin. The shop is a genuinely vulnerable security-training target (the DVWA / OWASP Juice Shop idea): the headline attacks really execute against throwaway, fake-data structures — SQL injection runs on a real SQLite database, command injection on a tiny shell emulator, path traversal on an in-memory filesystem, NoSQL injection on a real operator matcher, and XSS is reflected or stored unescaped — so a breach is real ground truth, not pattern matching. It reports each breach to the console, which is how it tells "blocked" from "got through and worked". All data is fake and the shop is reachable only through Sentinel.
 

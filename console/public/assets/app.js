@@ -64,7 +64,12 @@ function connect() {
 let renderQueued = false;
 function soon() { if (!renderQueued) { renderQueued = true; requestAnimationFrame(() => { renderQueued = false; update(); }); } }
 
+// When a run with protection OFF ends, the edge restores protection and sets
+// run.restored; the run itself was still an OFF run, so report it as one.
+const runMode = r => r && (r.mode === 'monitor' || r.restored) ? 'monitor' : 'protect';
+function normRun(r) { return r ? { ...r, mode: runMode(r) } : r; }
 function onMsg(m) {
+  if (m.run) m.run = normRun(m.run);
   if (m.t === 'init') {
     Object.assign(S, { events: m.events, actions: m.actions, alerts: m.alerts, brain: m.brain, run: m.run, engine: m.engine, policy: m.policy });
     chips(); render(); return;
@@ -288,7 +293,7 @@ function pipelineHTML() {
   const reached = count(e => e.verdict === 'allowed'), breached = count(e => e.compromised);
   const acts = actionsFor(evs);
   const srcs = new Set(evs.map(e => e.src)).size;
-  const node = (cls, step, title, v, unit, sub) => `<div class="lab-node ${cls}"><div class="lab-step">${step}</div><div class="lab-nt">${title}</div><div class="lab-nv">${v}<small>${unit}</small></div><div class="lab-ns">${sub}</div></div>`;
+  const node = (cls, step, title, v, unit, sub) => `<div class="lab-node ${cls ? 'is-' + cls : ''}"><div class="lab-step">${step}</div><div class="lab-nt">${title}</div><div class="lab-nv">${v}<small>${unit}</small></div><div class="lab-ns">${sub}</div></div>`;
   const arrow = (flow, bad) => `<div class="lab-arrow${flow ? ' flow' : ''}${bad ? ' bad' : ''}"><i></i></div>`;
   const has = evs.length > 0;
   return `<div class="lab-pipe">
@@ -298,7 +303,7 @@ function pipelineHTML() {
     ${arrow(live && has)}
     ${node(off ? (would ? 'warn' : has ? 'on' : '') : blocked ? 'stop' : has ? 'on' : '', '03', 'Sentinel engine', fmt(matched), 'signature hits', off ? `monitor only: ${fmt(would)} would be blocked` : `${fmt(blocked)} blocked inline (HTTP 403)`)}
     ${arrow(live && has)}
-    ${node(acts.length || dropped || chal ? 'stop' : has ? 'on' : '', '04', 'Response brain', fmt(acts.length), 'decisions', off ? 'decides, but cannot enforce' : `${fmt(dropped)} dropped · ${fmt(chal)} challenged`)}
+    ${node(off ? (acts.length ? 'warn' : has ? 'on' : '') : acts.length || dropped || chal ? 'stop' : has ? 'on' : '', '04', 'Response brain', fmt(acts.length), 'decisions', off ? 'decides, but cannot enforce' : `${fmt(dropped)} dropped · ${fmt(chal)} challenged`)}
     ${arrow(live && reached > 0, breached > 0)}
     ${node(breached ? 'breach' : has && !reached ? 'safe' : reached ? 'on' : '', '05', 'NovaGear shop', fmt(reached), 'reached the app', breached ? `<b>${fmt(breached)} BREACHED</b>` : has && !reached ? 'nothing got through' : has ? 'reached, no effect' : 'origin behind Sentinel')}
   </div>`;
@@ -314,7 +319,7 @@ function verdictHTML() {
   const breached = evs.filter(e => e.compromised).length;
   const stopped = evs.filter(e => e.verdict !== 'allowed').length;
   const live = isLive();
-  const tail = live ? 'running' : 'finished';
+  const tail = live ? 'running' : S.run.restored ? 'finished, protection restored' : 'finished';
   if (breached) return `<span class="lab-dot bad"></span><b>${esc(what)}</b><span> · ${tail} · protection ${off ? 'OFF' : 'ON'} · <span class="k-bad">the shop was breached ${fmt(breached)} time${breached === 1 ? '' : 's'}</span></span>`;
   return `<span class="lab-dot ${live ? 'live' : 'ok'}"></span><b>${esc(what)}</b><span> · ${tail} · protection ${off ? 'OFF' : 'ON'} · <span class="k-good">${fmt(stopped)} of ${fmt(evs.length)} attack requests stopped, shop not breached</span></span>`;
 }
@@ -327,7 +332,7 @@ function traceHTML() {
   const [k, label] = outcomeOf(e);
   const act = actionsFor([e]).filter(a => a.ts <= e.ts + 5000).pop();
   const stopped = ['block', 'drop', 'chal'].includes(k);
-  const step = (cls, n, title, body) => `<li class="${cls}"><span class="lab-tn">${n}</span><div><b>${title}</b><div class="lab-tb">${body}</div></div></li>`;
+  const step = (cls, n, title, body) => `<li class="is-${cls}"><span class="lab-tn">${n}</span><div><b>${title}</b><div class="lab-tb">${body}</div></div></li>`;
   const rules = (e.rules || []).slice(0, 4).join(', ');
   return `<div class="lab-trace-h"><span class="t-badge ${k}">${esc(label)}</span><span class="mono faint">${rel(e.ts)} · seq ${e.seq}</span><div class="grow"></div>
       <button class="btn small" data-tr="prev">◀</button><button class="btn small" data-tr="next">▶</button><button class="btn small" data-tr="live"${LAB.pin ? '' : ' disabled'}>latest</button></div>
@@ -974,7 +979,7 @@ function viewAbout() {
   $('#view').innerHTML = `<div class="panel pad" style="max-width:920px;line-height:1.65">
   <h2 style="margin-top:0">What is real in this demo</h2>
   <p><b>Real:</b> the detection engine is Sentinel's Go code compiled to WebAssembly, running in a Cloudflare Worker. The NovaGear shop is a <b>separate</b> Worker with no public address; Sentinel reaches it over a private service binding. Every request to <code>/shop</code>, from the attack lab or from your own <code>curl</code>, is inspected by the engine and judged by the brain (also Go), and the brain's blocks, challenges and account protections change what happens to the next request. Every count is computed from the event log, which you can download.</p>
-  <p><b>How we know an attack worked:</b> the shop is vulnerable on purpose. It never executes attacker input; each vulnerable handler recognises a payload that would have worked against the naive code it imitates and reports it in a response header. That is the ground truth behind <span class="pill bad">BREACHED</span>. Run an attack with protection <b>OFF</b> to see it.</p>
+  <p><b>How we know an attack worked:</b> the shop is a genuinely vulnerable training target. The headline attacks really execute, but only against throwaway, fake-data structures: SQL injection on a real SQLite database, command injection on a small shell emulator, path traversal on an in-memory filesystem. The shop reports each successful exploit to the edge, and that is the ground truth behind <span class="pill bad">BREACHED</span>. Run an attack with protection <b>OFF</b> to see it.</p>
   <p><b>Simulated, and why:</b> a browser has one IP address and cannot set a User-Agent, so the attack lab names the source address (only RFC 5737 / RFC 2544 test ranges) and the tool's user agent in headers the edge accepts only with this run's token. Packet framing below HTTP is reconstructed around the real HTTP bytes. Telegram delivery is real once a bot token is configured.</p>
   <p><b>Two layers at the edge:</b> Cloudflare's managed rules sit in front of the Worker and answer some famous payloads (Log4Shell, Shellshock) before Sentinel sees them; the lab counts those separately.</p>
   <p><b>Known gaps, shown openly:</b> there is no open-redirect signature yet, so that attack can succeed even with protection ON.</p>

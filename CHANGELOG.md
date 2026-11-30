@@ -3,9 +3,20 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - 0.3.0 · attack anatomy and autonomous prevention
+## [0.3.0] - 2026-11-30 · attack anatomy, autonomous prevention and the new attack lab
 
 ### Added
+- **Attack lab, rebuilt** (`console/public/assets/app.js`). Four numbered steps: choose an attack from a
+  searchable list, set protection ON or OFF, run it, and watch a five-stage defence pipeline (attacker,
+  Cloudflare edge, engine, brain, shop) fill in live. A request trace follows one request through every
+  stage, and an OFF-vs-ON panel puts the latest result of each mode side by side.
+- **User handbook** (`docs/HANDBOOK.md`): every console view with live screenshots, how to run the
+  binaries on Windows, macOS and Linux, and how to deploy your own console on Cloudflare.
+- **Release downloads**: `sentinel-demo-target` (a safe practice backend) ships with `sentinel-waf` and
+  `sentinel-report` for six platforms, and every release attaches `sentinel-console_<tag>.zip` with the
+  WebAssembly engine prebuilt, ready for `wrangler deploy`.
+- **NovaGear is a genuinely vulnerable training target**: its headline attacks execute against
+  throwaway, fake-data structures, so BREACHED is real ground truth.
 - **Attack anatomy view** (`console/public/assets/anatomy.js`, `POST /api/anatomy`). It replays one attack
   request by request through the live pipeline in an isolated sandbox brain. For each request it shows the
   raw bytes, every decoding pass, the analysers that ran and each rule's score against the threshold, the
