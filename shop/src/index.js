@@ -4,12 +4,23 @@
 // Sentinel edge, which reaches it over a Cloudflare service binding, the way
 // a real origin sits behind a WAF/CDN.
 //
-// It is vulnerable on purpose. Nothing here executes attacker input; instead
-// each vulnerable handler recognises when a payload *would* have worked
-// against the naive code it imitates, returns what a real vulnerable app
-// would leak, and reports it in the X-Origin-Compromised response header.
-// That header is the ground truth Sentinel's console uses to say whether an
-// attack that got through actually succeeded.
+// It is vulnerable on purpose: a self-contained security-training target, the
+// same idea as DVWA or OWASP Juice Shop. The headline attacks GENUINELY execute
+// attacker input against throwaway, fake-data structures, so a breach is real
+// ground truth rather than pattern matching:
+//   - SQL injection   -> a real SQLite database (the Store Durable Object); the
+//                        id is concatenated straight into the query string
+//   - OS command injection -> a tiny shell emulator that actually splits on
+//                        ; | && $() and dispatches each command
+//   - path traversal  -> a real path resolver over an in-memory filesystem
+//   - NoSQL injection -> a real Mongo-operator matcher ($ne, $gt, $regex, ...)
+//   - reflected / stored XSS -> the input is reflected / persisted UNescaped
+// A few handlers (SSRF, XXE, SSTI, file upload/inclusion, the CVE routes) only
+// recognise the payload, because truly running them needs a browser, an XML or
+// template engine, or a PHP runtime a Worker does not have; those are marked.
+// Every breach is reported in the X-Origin-Compromised header, the ground truth
+// Sentinel's console reads. All data is fake and the shop is reachable only
+// through the Sentinel edge.
 
 const PRODUCTS = [
   { id: 1, name: 'Trail Runner X2', cat: 'Footwear', price: 129, color: '#0ea5e9', icon: 'shoe', desc: 'Lightweight trail shoe with a rock plate and 6 mm drop.' },
@@ -29,10 +40,6 @@ const ACCOUNTS = {
   'alex@novagear.shop': 'correct-horse-battery', 'sam@novagear.shop': 'blue-otter-42', 'kim@novagear.shop': 'maple-sunrise-7',
   'admin@novagear.shop': 'Winter2026!',
 };
-const LEAK_USERS = [
-  { id: 1, email: 'admin@novagear.shop', password_hash: '$2b$12$Q9lMZfX1u0QY…' },
-  { id: 2, email: 'alex@novagear.shop', password_hash: '$2b$12$8xT2bQkWm4Fd…' },
-];
 
 // Customer sessions (opaque bearer tokens) for the account API.
 const SESSIONS = {
@@ -75,6 +82,98 @@ async function verifyJWT(tok) {
   return [null, ''];
 }
 const isProto = o => { const s = JSON.stringify(o || {}); return /"__proto__"|"constructor"\s*:\s*\{\s*"prototype"/.test(s); };
+
+// ---- genuine (fake-data) execution primitives used by the handlers below ----
+
+// Fake accounts for the NoSQL matcher. The passwords are real, so a correct
+// string login still works; the injection is that an operator object bypasses
+// the password comparison entirely.
+const USERS = [
+  { id: 1, email: 'admin@novagear.shop', password: 'Winter2026!', role: 'admin' },
+  { id: 2, email: 'alex@novagear.shop', password: 'correct-horse-battery', role: 'customer' },
+  { id: 3, email: 'sam@novagear.shop', password: 'blue-otter-42', role: 'customer' },
+];
+// A real MongoDB-style evaluator: $ne/$gt/$regex genuinely decide the match,
+// which is why {"password":{"$ne":null}} logs in without knowing the password.
+function mongoMatch(cond, val) {
+  if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
+    return Object.entries(cond).every(([op, arg]) => {
+      switch (op) {
+        case '$ne': return val !== arg;
+        case '$eq': return val === arg;
+        case '$gt': return val > arg;
+        case '$gte': return val >= arg;
+        case '$lt': return val < arg;
+        case '$lte': return val <= arg;
+        case '$in': return Array.isArray(arg) && arg.includes(val);
+        case '$nin': return Array.isArray(arg) && !arg.includes(val);
+        case '$regex': try { return new RegExp(arg).test(String(val)); } catch { return false; }
+        case '$exists': return (val !== undefined) === Boolean(arg);
+        default: return false;
+      }
+    });
+  }
+  return val === cond;
+}
+const findUsers = query => USERS.filter(u => Object.entries(query).every(([k, c]) => mongoMatch(c, u[k])));
+// An operator object in the query means it was not a plain comparison: the injection.
+const usesOperator = query => Object.values(query || {}).some(v => v && typeof v === 'object' && !Array.isArray(v));
+
+// A tiny shell: enough of one that ; | && and $() genuinely run extra commands.
+const SHELL_CMDS = [
+  ['cat /etc/passwd', 'root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33::/var/www:/usr/sbin/nologin'],
+  ['cat /etc/shadow', 'root:$6$9Qm.N:19000:0:99999:7:::'],
+  ['cat config.env', 'DB_PASS=N0vaGear-prod-2026\nJWT_SECRET=nv-admin-8c1f'],
+  ['uname -a', 'Linux novagear 6.1.0 #1 SMP x86_64 GNU/Linux'],
+  ['whoami', 'www-data'],
+  ['id', 'uid=33(www-data) gid=33(www-data) groups=33(www-data)'],
+  ['ls -la', 'total 20\ndrwxr-xr-x  app.js  config.env  invoices/'],
+  ['ls', 'app.js  config.env  invoices'],
+  ['pwd', '/var/www/novagear'],
+];
+function runOne(seg) {
+  const s = seg.trim().replace(/\s+/g, ' ');
+  for (const [cmd, out] of SHELL_CMDS) if (s === cmd || s.startsWith(cmd + ' ')) return { out, known: true };
+  if (s.startsWith('ping ')) return { out: `PING ${s.split(' ').pop()}: 3 packets transmitted, 3 received`, known: false };
+  if (/^(nc|ncat|bash|sh|curl|wget|python|perl)\b/.test(s)) return { out: '', known: true };
+  return { out: '', known: false };
+}
+// Runs a command line, expanding $(...) / backticks and splitting on ; | && ||.
+function runShell(line) {
+  let injected = false; const ran = [];
+  const sub = line.replace(/\$\(([^)]*)\)|`([^`]*)`/g, (_, a, b) => { const r = runOne(a || b); if (r.known) { injected = true; ran.push((a || b).trim()); } return r.out; });
+  const outs = [];
+  for (const seg of sub.split(/\s*(?:&&|\|\||;|\||&|\n)\s*/).map(x => x.trim()).filter(Boolean)) {
+    const r = runOne(seg);
+    outs.push(r.out);
+    if (!seg.startsWith('ping') && r.known) { injected = true; ran.push(seg); }
+  }
+  return { output: outs.filter(Boolean).join('\n'), injected, ran };
+}
+
+// A real path resolver over a fake filesystem. ../ genuinely walks up.
+const FS = {
+  '/srv/invoices/invoice-1.pdf': '%PDF-1.7 NovaGear invoice #1',
+  '/srv/invoices/invoice-2.pdf': '%PDF-1.7 NovaGear invoice #2',
+  '/etc/passwd': 'root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33::/var/www:/usr/sbin/nologin',
+  '/etc/shadow': 'root:$6$9Qm.N:19000:0:99999:7:::',
+  '/srv/app/.env': 'DB_PASS=N0vaGear-prod-2026\nJWT_SECRET=nv-admin-8c1f-b7e2',
+  '/proc/self/environ': 'PATH=/usr/bin\u0000DB_PASS=N0vaGear-prod-2026',
+  '/var/www/.htpasswd': 'admin:$apr1$x9.$leakedhash',
+};
+function resolvePath(base, input) {
+  const raw = String(input).replace(/\\/g, '/').replace(/\u0000.*$/, '');
+  const joined = raw.startsWith('/') ? raw : base + raw;
+  const parts = [];
+  for (const seg of joined.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') parts.pop();
+    else parts.push(seg);
+  }
+  return '/' + parts.join('/');
+}
+// Does this value, placed raw into HTML, introduce markup that runs?
+const executesInBrowser = s => /<\s*script|<\s*iframe|<\s*svg|<\s*img[^>]*\son\w+\s*=|\son(error|load|mouseover|focus|toggle|animationstart)\s*=|javascript:/i.test(s);
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -145,16 +244,15 @@ export default {
       return html(page(cm[1], `<h1>${esc(cm[1])}</h1><div class="grid">${list.map(x => `<a class="card" href="/shop/product/${x.id}">${art(x)}<div class="n">${esc(x.name)}</div><div class="p">$${x.price}</div></a>`).join('') || '<p>No products.</p>'}</div>`, cart));
     }
 
-    // Reflected XSS: the query is echoed without encoding in the vulnerable version.
+    // Reflected XSS: the search term is reflected into the page UNescaped.
+    // VULNERABLE: ${term} raw. FIX: esc(term), like every other field here.
     if (p === '/search') {
       const term = q.get('q') || '';
       const hits = PRODUCTS.filter(x => (x.name + ' ' + x.cat).toLowerCase().includes(term.toLowerCase()));
-      const body = `<h1>Results for “${esc(term)}”</h1><div class="grid">${hits.map(x => `<a class="card" href="/shop/product/${x.id}">${art(x)}<div class="n">${esc(x.name)}</div><div class="p">$${x.price}</div></a>`).join('') || '<p class="muted">No products found.</p>'}</div>`;
+      const body = `<h1>Results for “${term}”</h1><div class="grid">${hits.map(x => `<a class="card" href="/shop/product/${x.id}">${art(x)}<div class="n">${esc(x.name)}</div><div class="p">$${x.price}</div></a>`).join('') || '<p class="muted">No products found.</p>'}</div>`;
       const r = html(page('Search', body, cart));
-      if (/<\s*script|on(error|load|mouseover|focus|toggle)\s*=|javascript:|<\s*svg[^>]*on|<\s*iframe|<\s*img[^>]+src\s*=\s*x/i.test(term)) return pwned(r, 'reflected XSS: script would run in the victim\'s browser');
-      // Server-side template rendering of the query string (SSTI)
+      if (executesInBrowser(term)) return pwned(r, 'reflected XSS: the term is served back unescaped and runs in the visitor\'s browser');
       if (/\{\{.*\}\}|\$\{.*\}|<%.*%>|#\{.*\}/.test(term)) return pwned(r, 'server-side template injection: expression evaluated on the server');
-      // SSRF via search-by-URL feature
       return r;
     }
 
@@ -165,65 +263,91 @@ export default {
       const reviews = await (await store.fetch('https://store/reviews?id=' + x.id)).json();
       return html(page(x.name, `<div class="two"><div class="panel">${art(x)}</div><div><span class="tag">${x.cat}</span><h1>${esc(x.name)}</h1><p class="p" style="font-size:22px;color:#0f766e;font-weight:700">$${x.price}</p><p>${esc(x.desc)}</p>
         <form method="post" action="/shop/cart/add"><input type="hidden" name="id" value="${x.id}"><button class="btn">Add to cart</button></form>
-        <h3 style="margin-top:28px">Reviews</h3>${reviews.map(r => `<div class="review"><b>${esc(r.name)}</b> <span class="muted">${'★'.repeat(r.stars)}</span><div>${esc(r.text)}</div></div>`).join('') || '<p class="muted">No reviews yet.</p>'}
+        <h3 style="margin-top:28px">Reviews</h3>${reviews.map(r => `<div class="review"><b>${esc(r.name)}</b> <span class="muted">${'★'.repeat(r.stars)}</span><div>${r.text}</div></div>`).join('') || '<p class="muted">No reviews yet.</p>'}
         <form method="post" action="/shop/product/${x.id}/review"><input name="name" placeholder="Your name"><textarea name="text" placeholder="Your review"></textarea><button class="btn">Post review</button></form></div></div>`, cart));
     }
-    // Stored XSS: reviews are rendered on every product page.
+    // Stored XSS: the review is saved as-is and later rendered raw on the
+    // product page. VULNERABLE: no output encoding. FIX: escape on render.
     const rm = p.match(/^\/product\/(\d+)\/review$/);
     if (rm && req.method === 'POST') {
       const f = new URLSearchParams(await req.text());
       const text = (f.get('text') || '').slice(0, 500), name = (f.get('name') || 'Anonymous').slice(0, 40);
-      const evil = /<\s*script|on\w+\s*=|javascript:|<\s*iframe|<\s*svg/i.test(text + name);
-      if (!evil) await store.fetch('https://store/reviews', { method: 'POST', body: JSON.stringify({ id: Number(rm[1]), name, text, stars: 5 }) });
+      await store.fetch('https://store/reviews', { method: 'POST', body: JSON.stringify({ id: Number(rm[1]), name, text, stars: 5 }) });
       const r = html(page('Thanks', '<h1>Thanks for your review</h1>'), 200);
-      return evil ? pwned(r, 'stored XSS: script saved in a review and served to every visitor') : r;
+      return executesInBrowser(text + ' ' + name) ? pwned(r, 'stored XSS: the script is saved and will run for every visitor who opens this product') : r;
     }
 
-    // SQL injection: id concatenated into the SQL string.
+    // SQL injection: the id is concatenated into a real SQL string and run
+    // against a real SQLite database (the Store Durable Object, see below).
+    // VULNERABLE: WHERE id = '<raw>'. FIX: a bound parameter + an integer cast.
     if (p === '/api/products') {
       const id = q.get('id');
       if (id === null) return json(PRODUCTS.map(({ icon, color, ...x }) => x));
-      if (/^\d+$/.test(id)) { const x = PRODUCTS.find(y => y.id === Number(id)); return x ? json(x) : json({ error: 'not found' }, 404); }
-      if (/union[\s\S]*select/i.test(id)) return pwned(json({ rows: LEAK_USERS }), 'SQL injection: UNION SELECT dumped the users table');
-      if (/sleep\s*\(|benchmark\s*\(|pg_sleep|waitfor\s+delay/i.test(id)) return pwned(json({ error: null, took_ms: 5012 }), 'SQL injection: time-based payload delayed the database 5 s');
-      if (/'\s*(or|and)\s|\b(or|and)\b\s*['"\d(]|--|#|\/\*|extractvalue|updatexml|convert\(/i.test(id)) return pwned(json({ rows: PRODUCTS.length + ' rows', note: 'WHERE clause bypassed' }), 'SQL injection: boolean condition rewrote the WHERE clause');
-      return json({ error: `You have an error in your SQL syntax near '${id.slice(0, 40)}'` }, 500);
+      const res = await (await store.fetch('https://store/query', { method: 'POST', body: id })).json();
+      if (res.error) {
+        const resp = json({ error: res.error }, 500);
+        return /no such|syntax error|unrecognized|users|table|column/i.test(res.error)
+          ? pwned(resp, `SQL injection: the database raised a verbose error that leaks schema — ${res.error}`) : resp;
+      }
+      if (/^\d+$/.test(id)) return res.rows[0] ? json(res.rows[0]) : json({ error: 'not found' }, 404);
+      if (res.dumped) return pwned(json({ rows: res.rows }), 'SQL injection: UNION SELECT really returned the users table (emails and password hashes)');
+      if (res.nrows > 1) return pwned(json({ rows: res.rows }), `SQL injection: the condition bypassed WHERE and the query returned all ${res.nrows} product rows`);
+      return json({ rows: res.rows });
     }
 
-    // Login without lockout or rate limiting.
+    // Login. Form posts hit the password check (brute force); JSON bodies go
+    // through the real Mongo-operator matcher, so an operator object logs in.
     if (p === '/login' && req.method === 'POST') {
-      let email = '', password = '';
       const body = await req.text();
-      try {
-        if ((req.headers.get('content-type') || '').includes('json')) ({ email = '', password = '' } = JSON.parse(body || '{}'));
-        else { const f = new URLSearchParams(body); email = f.get('email') || ''; password = f.get('password') || ''; }
-      } catch { /* malformed */ }
-      if (typeof email === 'object' || typeof password === 'object') return pwned(json({ ok: true, user: 'admin@novagear.shop' }), 'NoSQL injection: operator object bypassed the password check');
+      if ((req.headers.get('content-type') || '').includes('json')) {
+        let query = {};
+        try { query = JSON.parse(body || '{}'); } catch { /* malformed */ }
+        const match = findUsers(query)[0];
+        if (match && usesOperator(query)) return pwned(json({ ok: true, user: match.email }, 200, { 'x-origin-login': `ok;${match.email}` }), `NoSQL injection: an operator object matched ${match.email} without the password`);
+        const ok = match && query.password === match.password;
+        const who = typeof query.email === 'string' ? query.email : '';
+        const r = json(ok ? { ok: true, user: match.email } : { ok: false, error: 'invalid email or password' }, ok ? 200 : 401, { 'x-origin-login': `${ok ? 'ok' : 'fail'};${who}` });
+        return ok && match.email === 'admin@novagear.shop' ? pwned(r, 'account takeover: admin password guessed') : r;
+      }
+      const f = new URLSearchParams(body);
+      const email = (f.get('email') || '').toLowerCase(), password = f.get('password') || '';
       const ok = ACCOUNTS[email] && ACCOUNTS[email] === password;
       const r = json(ok ? { ok: true, user: email } : { ok: false, error: 'invalid email or password' }, ok ? 200 : 401, { 'x-origin-login': `${ok ? 'ok' : 'fail'};${email}` });
       return ok && email === 'admin@novagear.shop' ? pwned(r, 'account takeover: admin password guessed') : r;
     }
     if (p === '/account') return html(page('Sign in', `<div class="panel" style="max-width:420px"><h1>Sign in</h1><form method="post" action="/shop/login"><input name="email" placeholder="Email"><input name="password" type="password" placeholder="Password"><button class="btn">Sign in</button></form></div>`, cart));
 
-    // NoSQL injection in a JSON user lookup.
+    // NoSQL injection in a JSON user lookup, evaluated by the real matcher.
     if (p === '/api/users/lookup' && req.method === 'POST') {
-      let b = {};
-      try { b = JSON.parse(await req.text()); } catch { /* */ }
-      if (b && typeof b.email === 'object') return pwned(json({ users: LEAK_USERS }), 'NoSQL injection: $ne/$gt operator returned every user');
-      return json({ users: [] });
+      let query = {};
+      try { query = JSON.parse(await req.text()); } catch { /* malformed */ }
+      const found = findUsers(query);
+      if (found.length && usesOperator(query)) return pwned(json({ users: found.map(u => ({ id: u.id, email: u.email })) }), `NoSQL injection: an operator returned ${found.length} user record(s)`);
+      return json({ users: found.filter(u => typeof query.email === 'string' && u.email === query.email).map(u => ({ id: u.id, email: u.email })) });
     }
 
-    // OS command injection in the store-status ping tool.
+    // OS command injection: host is placed into a shell command that really runs.
+    // VULNERABLE: exec('ping -c 3 ' + host). FIX: execFile + a host allow-list.
     if (p === '/api/ping' || p === '/status') {
       const host = q.get('host') || 'api.novagear.shop';
-      if (/[;|&`\n]|\$\(/.test(host)) return pwned(json({ output: 'uid=33(www-data) gid=33(www-data) groups=33(www-data)' }), 'OS command injection: shell command executed on the server');
-      return p === '/status' ? html(page('Store status', `<h1>All systems operational</h1><p class="muted">Ping ${esc(host)}: 3 packets transmitted, 3 received</p>`)) : json({ output: `PING ${host}: 3 packets transmitted, 3 received` });
+      const sh = runShell('ping -c 3 ' + host);
+      if (sh.injected) {
+        const why = `OS command injection: ran ${sh.ran.join(', ').slice(0, 80)} on the server`;
+        return p === '/status' ? pwned(html(page('Store status', `<h1>Status</h1><pre>${esc(sh.output)}</pre>`)), why) : pwned(json({ output: sh.output }), why);
+      }
+      return p === '/status' ? html(page('Store status', `<h1>All systems operational</h1><p class="muted">Ping ${esc(host)}: 3 packets transmitted, 3 received</p>`)) : json({ output: sh.output });
     }
-    // Path traversal in invoice download.
+    // Path traversal: the file name is resolved against the invoices folder for
+    // real. VULNERABLE: sendFile(base + file). FIX: basename + an allow-list.
     if (p === '/download') {
-      const f = q.get('file') || '';
-      if (/\.\.[\/\\]|\.\.%2f|^\/etc|^[a-z]:\\/i.test(decodeURIComponent(f))) return pwned(html('root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33::/var/www:/usr/sbin/nologin\n'), 'path traversal: read a file outside the invoices folder');
-      return /^invoice-\d+\.pdf$/.test(f) ? new Response('%PDF-1.7 invoice', { headers: { 'content-type': 'application/pdf' } }) : html(page('Not found', '<h1>Invoice not found</h1>'), 404);
+      let f = q.get('file') || '';
+      try { f = decodeURIComponent(f); } catch { /* keep raw */ }
+      const resolved = resolvePath('/srv/invoices/', f);
+      if (FS[resolved] !== undefined) {
+        if (!resolved.startsWith('/srv/invoices/')) return pwned(new Response(FS[resolved], { headers: { 'content-type': 'text/plain' } }), `path traversal: read ${resolved}, outside the invoices folder`);
+        return new Response(FS[resolved], { headers: { 'content-type': 'application/pdf' } });
+      }
+      return html(page('Not found', '<h1>Invoice not found</h1>'), 404);
     }
     // SSRF in supplier stock check.
     if (p === '/api/stock') {
@@ -353,17 +477,53 @@ export default {
   },
 };
 
-// Reviews are stored so stored-XSS attempts that get through would persist.
+// The Store Durable Object is NovaGear's database: real SQLite. It holds the
+// product catalogue, a users table and reviews, and exposes the deliberately
+// vulnerable product lookup (/query) that concatenates the id into the SQL.
+const STORE_USERS = [
+  [1, 'admin@novagear.shop', 'S3cr3t-adminpw-DUMPED-a91f'],
+  [2, 'alex@novagear.shop', 'leaked-hash-hunter2-7c20'],
+  [3, 'sam@novagear.shop', 'leaked-hash-otter-3b7e'],
+];
+// Values that only exist in the users table: if any shows up in a product-query
+// result, the injection genuinely pulled data across from users (a real dump).
+const STORE_SECRETS = new Set([...STORE_USERS.map(u => u[2]), ...STORE_USERS.map(u => u[1])]);
+
 export class Store {
-  constructor(state) { this.sql = state.storage.sql; this.sql.exec('CREATE TABLE IF NOT EXISTS reviews (id INTEGER, name TEXT, text TEXT, stars INTEGER, ts INTEGER)'); }
+  constructor(state) {
+    this.sql = state.storage.sql;
+    this.sql.exec('CREATE TABLE IF NOT EXISTS reviews (id INTEGER, name TEXT, text TEXT, stars INTEGER, ts INTEGER)');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY, name TEXT, price INTEGER)');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT, password TEXT)');
+    if (![...this.sql.exec('SELECT COUNT(*) AS c FROM products')][0].c) {
+      for (const x of PRODUCTS) this.sql.exec('INSERT INTO products VALUES (?, ?, ?)', x.id, x.name, x.price);
+      for (const u of STORE_USERS) this.sql.exec('INSERT INTO users VALUES (?, ?, ?)', u[0], u[1], u[2]);
+    }
+  }
   async fetch(req) {
     const u = new URL(req.url);
-    if (req.method === 'POST') {
+    if (u.pathname === '/reviews' && req.method === 'POST') {
       const r = await req.json();
       this.sql.exec('INSERT INTO reviews VALUES (?, ?, ?, ?, ?)', r.id, r.name, r.text, r.stars, Date.now());
       this.sql.exec('DELETE FROM reviews WHERE rowid NOT IN (SELECT rowid FROM reviews ORDER BY ts DESC LIMIT 200)');
       return new Response('ok');
     }
-    return Response.json([...this.sql.exec('SELECT name, text, stars FROM reviews WHERE id = ? ORDER BY ts DESC LIMIT 8', Number(u.searchParams.get('id')))]);
+    if (u.pathname === '/reviews') {
+      return Response.json([...this.sql.exec('SELECT name, text, stars FROM reviews WHERE id = ? ORDER BY ts DESC LIMIT 8', Number(u.searchParams.get('id')))]);
+    }
+    // Vulnerable product lookup: the id is concatenated straight into the SQL,
+    // so UNION SELECT, a boolean tautology, or a DB error all genuinely happen.
+    if (u.pathname === '/query' && req.method === 'POST') {
+      const raw = await req.text();
+      const sql = `SELECT id, name, price FROM products WHERE id = '${raw}'`;
+      try {
+        const rows = [...this.sql.exec(sql)];
+        const dumped = rows.some(r => Object.values(r).some(v => STORE_SECRETS.has(String(v))));
+        return Response.json({ rows, nrows: rows.length, dumped });
+      } catch (e) {
+        return Response.json({ error: String((e && e.message) || e) });
+      }
+    }
+    return new Response('not found', { status: 404 });
   }
 }
