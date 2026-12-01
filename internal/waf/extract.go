@@ -34,12 +34,15 @@ const (
 	locFile      = "file"       // uploaded file content: rules only
 	locBodyRaw   = "body-raw"   // entire raw body: rules only (XXE, etc.)
 	locParseDiff = "parse-diff" // parsers disagree on this request (see internal/parsediff)
+	locGraphQL   = "graphql"    // a whole GraphQL document: structural checks only
 )
 
 const (
 	maxInputs = 512
 	maxPart   = 1 << 20 // multipart part read cap (the body itself is already size-limited)
 	maxDepth  = 32
+	// maxTextUpload is the largest uploaded text file analysed like a field.
+	maxTextUpload = 4096
 )
 
 // Well-known headers whose values are not user prose; only rule-file
@@ -107,6 +110,15 @@ func Extract(r *http.Request, body []byte) []Input {
 		// Every reading of the body (Go stdlib, strict, lenient framework
 		// behaviours) is inspected, and disagreements between them are scored.
 		addReadings(c, parsediff.Body(r.Header, body), locBody)
+		switch {
+		case strings.Contains(mt, "grpc"):
+			addGRPC(c, mt, body)
+		case strings.Contains(mt, "graphql") || strings.Contains(mt, "json"):
+			addGraphQLBody(c, mt, body)
+		}
+	}
+	if q := r.URL.Query().Get("query"); q != "" {
+		addGraphQL(c, "graphql", q)
 	}
 	return c.ins
 }
@@ -121,7 +133,13 @@ func addReadings(c *collector, pr parsediff.Result, formLoc string) {
 			c.add(locJSON, f.Name, f.Value)
 		case f.Kind == parsediff.KindMultipart && f.HasFilename:
 			c.add(locFilename, f.Name, f.Filename)
-			c.add(locFile, f.Name, f.Value)
+			// Small text uploads are often read straight into a variable, so
+			// they get the full analysis. Larger or binary files: rules only.
+			if len(f.Value) <= maxTextUpload && isText([]byte(f.Value)) {
+				c.add(locBody, f.Name, f.Value)
+			} else {
+				c.add(locFile, f.Name, f.Value)
+			}
 		case f.Kind == parsediff.KindMultipart && strings.HasPrefix(f.Name, "part-header:"):
 			c.add(locHeader, strings.TrimPrefix(f.Name, "part-header:"), f.Value)
 		case f.Kind == parsediff.KindQuery:

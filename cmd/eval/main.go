@@ -84,6 +84,7 @@ func main() {
 	misses := flag.String("misses", "", "write missed attacks / false positives here")
 	threshold := flag.Int("threshold", 5, "block threshold (in-process mode)")
 	paranoia := flag.Int("paranoia", 1, "paranoia level (in-process mode)")
+	useML := flag.Bool("ml", false, "add the learned n-gram model as a scorer (in-process mode)")
 	flag.Parse()
 
 	attacks := map[string][]string{}
@@ -104,7 +105,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	engine := waf.NewEngine(waf.Config{Threshold: *threshold, Paranoia: *paranoia}, waf.DefaultRules())
+	engine := waf.NewEngine(waf.Config{Threshold: *threshold, Paranoia: *paranoia, ML: *useML}, waf.DefaultRules())
 	client := &http.Client{Timeout: 10 * time.Second}
 	var durations []time.Duration
 

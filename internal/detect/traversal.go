@@ -19,7 +19,7 @@ var (
 // Traversal detects path traversal, local file inclusion and stream wrappers.
 // It is safe to run on the request path itself.
 func Traversal(s string) []Hit {
-	if len(s) < 3 {
+	if len(s) < 2 {
 		return nil
 	}
 	var hs hitSet
@@ -42,6 +42,9 @@ func Traversal(s string) []Hit {
 	if strings.Contains(s, "://") && reWrapper.MatchString(s) {
 		hs.add(4004, "traversal", Critical, 1, "file inclusion stream wrapper")
 	}
+	if len(hs.hits) == 0 {
+		return CanonPath(s)
+	}
 	return hs.hits
 }
 
@@ -50,7 +53,7 @@ func Traversal(s string) []Hit {
 // absolute paths are normal.
 func FileAccess(s string) []Hit {
 	if len(s) < 4 || !strings.ContainsAny(s, `/\`) {
-		return nil
+		return SensitiveName(s)
 	}
 	if (strings.Contains(s, "passwd") || strings.Contains(s, "shadow") || strings.Contains(s, ".ini") ||
 		strings.Contains(s, "proc") || strings.Contains(s, "id_rsa")) && reSensitive.MatchString(s) {
@@ -59,7 +62,7 @@ func FileAccess(s string) []Hit {
 	if reAbsStart.MatchString(s) && (reSensitive.MatchString(s) || reFileish.MatchString(s)) {
 		return []Hit{{ID: 4006, Category: "traversal", Score: Critical, PL: 1, Msg: "absolute path to a server config/log/key file"}}
 	}
-	return nil
+	return SensitiveName(s)
 }
 
 // NullByte inspects the RAW (not normalized) value for NUL bytes, which are

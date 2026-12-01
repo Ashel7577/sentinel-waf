@@ -35,7 +35,14 @@ func main() {
 	logPath := flag.String("log", "", "JSON log file (default stdout)")
 	logAll := flag.Bool("log-all", false, "log every request, not only ones with findings")
 	evPath := flag.String("evidence", "", "tamper-evident evidence file (JSONL hash chain) for blocked/flagged requests; enables /report")
+	useML := flag.Bool("ml", false, "add the learned n-gram model as an extra scorer (never blocks on its own)")
+	respMode := flag.String("response", "off", "response inspection: off | log | mask | block (data-leak detection)")
 	flag.Parse()
+	switch *respMode {
+	case server.RespOff, server.RespLog, server.RespMask, server.RespBlock:
+	default:
+		fatal("invalid -response %q (off, log, mask or block)", *respMode)
+	}
 
 	up, err := url.Parse(*upstream)
 	if err != nil || up.Scheme == "" || up.Host == "" {
@@ -57,7 +64,7 @@ func main() {
 	if *rulesPath != "" {
 		rs = mustLoadRules(*rulesPath)
 	}
-	engine := waf.NewEngine(waf.Config{Threshold: *threshold, Paranoia: *paranoia}, rs)
+	engine := waf.NewEngine(waf.Config{Threshold: *threshold, Paranoia: *paranoia, ML: *useML}, rs)
 	if *rulesPath != "" {
 		go watchRules(*rulesPath, engine, logger)
 	}
@@ -75,6 +82,7 @@ func main() {
 	srv := server.New(server.Options{
 		Upstream: up, Monitor: *monitor, MaxBody: *maxBody, RateLimit: *rate, Burst: *burst,
 		TrustXFF: *trustXFF, LogAll: *logAll, Logger: logger, Evidence: vault, EvidencePath: *evPath,
+		Response: *respMode,
 	}, engine)
 
 	proxy := &http.Server{
@@ -89,8 +97,8 @@ func main() {
 	if *monitor {
 		mode = "monitor"
 	}
-	fmt.Fprintf(os.Stderr, "sentinel-waf  proxy %s -> %s  |  dashboard http://%s  |  mode=%s threshold=%d paranoia=%d rules=%d\n",
-		*listen, up, *admin, mode, *threshold, *paranoia, engine.RuleCount())
+	fmt.Fprintf(os.Stderr, "sentinel-waf  proxy %s -> %s  |  dashboard http://%s  |  mode=%s threshold=%d paranoia=%d rules=%d ml=%v response=%s\n",
+		*listen, up, *admin, mode, *threshold, *paranoia, engine.RuleCount(), *useML, *respMode)
 
 	go func() {
 		if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

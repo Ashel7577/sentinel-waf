@@ -89,6 +89,8 @@ jobs:
       matrix:
         target:
           - { pkg: ./internal/parsediff, fn: FuzzBody }
+          - { pkg: ./internal/detect, fn: FuzzGraphQL }
+          - { pkg: ./internal/waf, fn: FuzzGRPC }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -122,6 +124,50 @@ jobs:
         with:
           name: attacklab-evidence-pack
           path: lab-out/
+
+  frameworks:
+    # Sends every structural (WAFFLED-style) trick to real Flask, Express,
+    # PHP and Go apps, records which ones actually deliver the payload, and
+    # fails if Sentinel lets any delivered case through.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: start the framework echo apps
+        working-directory: bench/frameworks/apps
+        run: |
+          pip install -q flask
+          npm install --silent --no-save express@4 multer@1
+          python flask_app.py 5001 > flask.log 2>&1 &
+          node express_app.js 5002 > express.log 2>&1 &
+          php -S 127.0.0.1:5003 -t php php/index.php > php.log 2>&1 &
+          for p in 5001 5002 5003; do
+            for i in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$p/" && break; sleep 1; done
+          done
+      - name: measure parsers and check Sentinel against them
+        run: |
+          go run ./bench/frameworks \
+            -target flask=http://127.0.0.1:5001 -target express=http://127.0.0.1:5002 -target php=http://127.0.0.1:5003 \
+            -out frameworks.md -profiles frameworks.json
+      - name: summary
+        if: always()
+        run: cat frameworks.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: framework-parser-profiles
+          path: |
+            frameworks.md
+            frameworks.json
+            bench/frameworks/apps/*.log
 
   autoeval:
     # Autonomous evaluation: adaptive evasion search against the engine with a

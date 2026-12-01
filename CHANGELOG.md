@@ -3,6 +3,33 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-01 · response inspection, API bodies, path canonicalizer and the learned scorer
+
+### Added
+- **Response inspection** (`internal/dlp`, `-response log|mask|block`): finds SQL error messages, `/etc/passwd`
+  contents, private keys, cloud and API keys, Luhn-valid card numbers, stack traces and directory listings in
+  upstream responses. `mask` redacts card numbers and secrets in place, and `block` replaces the response with a 502.
+  New metric `waf_response_leaks_total`.
+- **Path canonicalizer** (`internal/detect/canonpath.go`): folds look-alike dots and slashes and half-decoded
+  separators, collapses `....//` runs, and resolves the path against a virtual root (rules 4007-4009). SecLists
+  LFI detection went from 64.0% to 93.0% with no new false positives.
+- **Base64 unwrap**: Base64 values that decode to printable text are analysed again.
+- **GraphQL** (`internal/detect/graphql.go`): arguments are extracted and inspected, and query depth, alias
+  batching, operation batching, directive overloading and introspection (paranoia 2) are scored (rules 6001-6005).
+- **gRPC and gRPC-Web**: frames are unwrapped and protobuf strings are decoded without a schema.
+- **Rules 9028 and 9029**: NoSQL operator objects and JavaScript conditions in values, and SMTP / IMAP / POP3
+  command injection.
+- **Learned scorer** (`internal/ml`, `cmd/sentinel-train`, `-ml`): character n-gram logistic regression trained
+  on CSIC 2010 plus four public-domain novels, embedded as a 64 KB int8 model. It adds 2 or 3 points and never
+  blocks on its own.
+- **Framework parser harness** (`bench/frameworks`): echo apps in Flask, Express, PHP and Go net/http measure which
+  structural tricks each framework accepts. The new `frameworks` CI job fails if a delivered trick gets past Sentinel.
+- Fuzz targets for the GraphQL and gRPC parsers.
+
+### Fixed
+- Small text file uploads (up to 4 KB) now get the full analysis instead of rules only. Found by the framework
+  harness: Go and Flask hand that content to the application.
+
 ## [0.3.0] - 2026-11-30 · attack anatomy, autonomous prevention and the new attack lab
 
 ### Added

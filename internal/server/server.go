@@ -41,6 +41,10 @@ type Options struct {
 	// writes, read back by the /report and /verify admin endpoints.
 	Evidence     *evidence.Vault
 	EvidencePath string
+	// Response is the response-inspection mode: off, log, mask or block
+	// (see internal/dlp). ResponseMax caps the body size held for scanning.
+	Response    string
+	ResponseMax int64
 }
 
 // Server is an http.Handler.
@@ -83,6 +87,12 @@ func New(opts Options, engine *waf.Engine) *Server {
 		s.Metrics.upstreamErr.Add(1)
 		s.log.Warn("upstream error", "err", err.Error(), "path", r.URL.Path)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "upstream unavailable"})
+	}
+	if opts.Response != "" && opts.Response != RespOff {
+		if s.opts.ResponseMax <= 0 {
+			s.opts.ResponseMax = 2 << 20
+		}
+		rp.ModifyResponse = s.inspectResponse
 	}
 	s.proxy = rp
 	return s
@@ -185,6 +195,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	r.Header.Set("X-Request-ID", id)
+	if s.opts.Response != "" && s.opts.Response != RespOff {
+		r.Header.Set("Accept-Encoding", "identity") // so the response can be read
+	}
 	if res.Score > 0 {
 		r.Header.Set("X-WAF-Score", strconv.Itoa(res.Score))
 	}

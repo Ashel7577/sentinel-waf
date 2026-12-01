@@ -195,18 +195,22 @@ GoTestWAF re-encodes the same payload in many ways (Base64, JS Unicode, XML enti
 
 ---
 
-## 5. Known gaps (the honest list)
+## 5. Coverage added in v0.4
 
-From GoTestWAF and the third-party misses (`go run ./cmd/eval -corpus eval/external -misses misses.tsv` lists every one):
+These were the weakest areas in GoTestWAF and the third-party corpus. Each one now has its own code and tests:
 
-- **NoSQL injection (10%) and mail-header injection (0%):** only basic operator detection exists so far.
-- **Base64 / JS-Unicode encoded payloads:** Sentinel doesn't try decoding Base64. CRS doesn't either, but some commercial WAFs do.
-- **XSS in unusual encodings (36% on GoTestWAF):** much better on SecLists (98.6%) than on GoTestWAF's encoders.
-- **Path traversal on raw wordlists (64.5%):** many list entries aren't attacks at all (e.g. `..2f..2f` with the `%` missing), but a proper path canonicalizer would still help.
-- **Multipart LFI and GraphQL/gRPC bodies:** not parsed specially yet.
-- **No response inspection:** Sentinel looks at requests only.
+| Area | What was built | Where |
+|---|---|---|
+| Path traversal on raw wordlists | Path canonicalizer: folds look-alike dots and slashes, half-decoded `..2f`, `....//` runs, then resolves against a virtual root. SecLists LFI detection went from 64.0% to 93.0%, with no new false positives. | `internal/detect/canonpath.go` |
+| Base64-encoded payloads | Values that are Base64 of printable text are decoded and analysed again. | `internal/detect/base64.go` |
+| NoSQL and mail-header injection | Operator objects and JavaScript conditions in values (9028), SMTP / IMAP / POP3 command injection (9029). | `internal/waf/rules.json` |
+| GraphQL and gRPC bodies | GraphQL arguments are extracted and inspected, with depth, alias, batch, directive and introspection limits. gRPC and gRPC-Web protobuf messages are decoded without a schema. | `internal/detect/graphql.go`, `internal/waf/apibody.go` |
+| Multipart uploads | Small text uploads get the full analysis, found by the framework harness. | `internal/waf/extract.go` |
+| Response inspection | Data-leak detection on responses: SQL errors, `/etc/passwd`, keys, card numbers, stack traces, directory listings. Log, mask or block. | `internal/dlp`, `internal/server/response.go` |
+| Per-framework parsing | Real Flask, Express, PHP and Go apps measure which structural tricks they accept. CI fails if a delivered trick gets past Sentinel. | `bench/frameworks` |
+| Learned scorer | Character n-gram logistic regression trained on CSIC 2010, embedded as a 64 KB model, opt-in with `-ml`. | `internal/ml`, `cmd/sentinel-train` |
 
-The next steps are in that order. Each fix gets a regression test, and the GoTestWAF score in CI shows whether it worked.
+Next up: XSS in unusual encodings (JS Unicode, HTML-entity-in-attribute variants), and SQL injection depth for blind and second-order cases. The roadmap in the README has the rest.
 
 ---
 
@@ -236,7 +240,7 @@ go test -run '^$' -bench . -cpuprofile cpu.prof ./internal/waf/ && go tool pprof
 | `cmd/eval` | Detection and false-positive harness. Lists every miss. |
 | `bench/compare` | Head-to-head with Coraza + CRS (separate module, so the WAF itself stays dependency-free) |
 | `internal/normalize` | All decoding and canonicalization |
-| `internal/detect` | SQLi tokenizer, XSS, command injection, traversal |
+| `internal/detect` | SQLi tokenizer, XSS, command injection, traversal and path canonicalizer, GraphQL, Base64 |
 | `internal/ahocorasick` | Multi-pattern matcher compiled to a DFA |
 | `internal/waf` | Input extraction, rule file, scoring engine |
 | `internal/server` | Proxy, rate limiter, metrics, dashboard |

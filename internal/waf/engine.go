@@ -7,11 +7,12 @@ import (
 	"sync/atomic"
 
 	"github.com/Ashel7577/sentinel-waf/internal/detect"
+	"github.com/Ashel7577/sentinel-waf/internal/ml"
 	"github.com/Ashel7577/sentinel-waf/internal/normalize"
 )
 
 // Version is the engine version recorded in evidence.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // Config controls blocking decisions.
 type Config struct {
@@ -20,6 +21,8 @@ type Config struct {
 	Threshold int
 	// Paranoia enables stricter, noisier checks at higher levels (1-4).
 	Paranoia int
+	// ML adds the character n-gram model (internal/ml) as an extra scorer.
+	ML bool
 }
 
 // Finding is one match, tied to where in the request it was found.
@@ -95,6 +98,7 @@ const (
 	aCmdI
 	aTraversal
 	aFile
+	aGraphQL
 )
 
 const param = aSQLi | aXSS | aCmdI | aTraversal | aFile
@@ -110,6 +114,7 @@ var analysers = map[string]int{
 	locHeader:   param,
 	locFilename: aXSS | aCmdI | aTraversal,
 	locKey:      aSQLi | aXSS,
+	locGraphQL:  aGraphQL,
 	// header-std, file, body-raw: rule file only
 }
 
@@ -145,21 +150,23 @@ func (e *Engine) inspectInput(in Input, rs *RuleSet, norm string) []Finding {
 		return nil
 	}
 	a := analysers[in.Location]
-	if a&aSQLi != 0 {
-		hits = append(hits, detect.SQLi(norm)...)
+	if a&aGraphQL != 0 {
+		hits = append(hits, detect.GraphQL(in.Value)...)
 	}
-	if a&aXSS != 0 {
-		hits = append(hits, detect.XSS(norm)...)
+	hits = append(hits, analyse(a, norm, in.Value)...)
+	// Payloads wrapped in Base64 get the same analysis once decoded.
+	if a&param == param {
+		if dec, ok := detect.DecodeBase64(in.Value); ok {
+			for _, h := range analyse(a, normalize.Value(dec), dec) {
+				h.Msg += " (inside Base64)"
+				hits = append(hits, h)
+			}
+		}
 	}
-	if a&aCmdI != 0 {
-		hits = append(hits, detect.CmdI(norm)...)
-	}
-	if a&aTraversal != 0 {
-		hits = append(hits, detect.Traversal(norm)...)
-		hits = append(hits, detect.NullByte(in.Value)...)
-	}
-	if a&aFile != 0 {
-		hits = append(hits, detect.FileAccess(norm)...)
+	if e.cfg.ML && a&param == param {
+		if h, ok := ml.Score(norm); ok {
+			hits = append(hits, h)
+		}
 	}
 	if rs != nil {
 		hits = append(hits, rs.Match(in, norm)...)
@@ -172,6 +179,28 @@ func (e *Engine) inspectInput(in Input, rs *RuleSet, norm string) []Finding {
 		out = append(out, Finding{RuleID: h.ID, Category: h.Category, Message: h.Msg, Score: h.Score, Location: in.Location, Name: in.Name, Sample: sample(in.Value)})
 	}
 	return out
+}
+
+// analyse runs the built-in analysers selected by a.
+func analyse(a int, norm, raw string) []detect.Hit {
+	var hits []detect.Hit
+	if a&aSQLi != 0 {
+		hits = append(hits, detect.SQLi(norm)...)
+	}
+	if a&aXSS != 0 {
+		hits = append(hits, detect.XSS(norm)...)
+	}
+	if a&aCmdI != 0 {
+		hits = append(hits, detect.CmdI(norm)...)
+	}
+	if a&aTraversal != 0 {
+		hits = append(hits, detect.Traversal(norm)...)
+		hits = append(hits, detect.NullByte(raw)...)
+	}
+	if a&aFile != 0 {
+		hits = append(hits, detect.FileAccess(norm)...)
+	}
+	return hits
 }
 
 // Locations where a JSON Web Token can travel.
@@ -232,6 +261,9 @@ func analyserNames(in Input) []string {
 	var out []string
 	if jwtLocs[in.Location] {
 		out = append(out, "jwt")
+	}
+	if a&param == param {
+		out = append(out, "base64 unwrap")
 	}
 	for _, x := range []struct {
 		bit  int

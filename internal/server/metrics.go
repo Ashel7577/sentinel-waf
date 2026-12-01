@@ -41,7 +41,7 @@ type Event struct {
 	Method     string         `json:"method"`
 	Path       string         `json:"path"`
 	Score      int            `json:"score"`
-	Action     string         `json:"action"` // allowed | flagged | blocked | rate-limited | too-large
+	Action     string         `json:"action"` // allowed | flagged | blocked | rate-limited | too-large | leak-logged | leak-masked | leak-blocked
 	Categories []string       `json:"categories,omitempty"`
 	Message    string         `json:"message,omitempty"`
 	InspectUS  int64          `json:"us"`
@@ -58,7 +58,7 @@ type secondBucket struct {
 type Metrics struct {
 	start time.Time
 
-	requests, blocked, flagged, rateLimited, tooLarge, upstreamErr atomic.Int64
+	requests, blocked, flagged, rateLimited, tooLarge, upstreamErr, leaks atomic.Int64
 
 	hist     [11]atomic.Int64 // len(bucketsMicros)+1
 	sumMicro atomic.Int64
@@ -127,9 +127,9 @@ func (m *Metrics) record(e Event) {
 		*b = secondBucket{sec: sec}
 	}
 	switch e.Action {
-	case "blocked", "rate-limited", "too-large":
+	case "blocked", "rate-limited", "too-large", "leak-blocked":
 		b.blocked++
-	case "flagged":
+	case "flagged", "leak-logged", "leak-masked":
 		b.flagged++
 	default:
 		b.allowed++
@@ -230,6 +230,7 @@ type Stats struct {
 	RateLimited    int64            `json:"rate_limited"`
 	TooLarge       int64            `json:"too_large"`
 	UpstreamErrors int64            `json:"upstream_errors"`
+	ResponseLeaks  int64            `json:"response_leaks"`
 	AvgInspectUS   float64          `json:"avg_inspect_us"`
 	P50InspectUS   float64          `json:"p50_inspect_us_le"`
 	P99InspectUS   float64          `json:"p99_inspect_us_le"`
@@ -273,6 +274,7 @@ func (m *Metrics) snapshot(since uint64, seriesSecs int) Stats {
 		RateLimited:    m.rateLimited.Load(),
 		TooLarge:       m.tooLarge.Load(),
 		UpstreamErrors: m.upstreamErr.Load(),
+		ResponseLeaks:  m.leaks.Load(),
 		P50InspectUS:   m.quantile(0.50),
 		P99InspectUS:   m.quantile(0.99),
 		Categories:     map[string]int64{},
@@ -340,6 +342,7 @@ func (m *Metrics) writePrometheus(w io.Writer) {
 	counter("waf_rate_limited_total", "Requests rejected by rate limiting.", s.RateLimited)
 	counter("waf_body_too_large_total", "Requests rejected for body size.", s.TooLarge)
 	counter("waf_upstream_errors_total", "Upstream connection failures.", s.UpstreamErrors)
+	counter("waf_response_leaks_total", "Responses that carried sensitive data (response inspection).", s.ResponseLeaks)
 
 	fmt.Fprintf(w, "# HELP waf_findings_total Requests with findings per category.\n# TYPE waf_findings_total counter\n")
 	cats := make([]string, 0, len(s.Categories))
