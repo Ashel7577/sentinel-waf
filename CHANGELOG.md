@@ -17,8 +17,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - **GraphQL** (`internal/detect/graphql.go`): arguments are extracted and inspected, and query depth, alias
   batching, operation batching, directive overloading and introspection (paranoia 2) are scored (rules 6001-6005).
 - **gRPC and gRPC-Web**: frames are unwrapped and protobuf strings are decoded without a schema.
-- **Rules 9028 and 9029**: NoSQL operator objects and JavaScript conditions in values, and SMTP / IMAP / POP3
-  command injection.
+- **Rules 9028 and 9029**: NoSQL operators, JavaScript conditions, `db.*` shell methods and `do{}while` delay
+  loops in values, and SMTP / IMAP / POP3 command injection. Base64-decoded values also go through the rule file.
 - **Learned scorer** (`internal/ml`, `cmd/sentinel-train`, `-ml`): character n-gram logistic regression trained
   on CSIC 2010 plus four public-domain novels, embedded as a 64 KB int8 model. It adds 2 or 3 points and never
   blocks on its own.

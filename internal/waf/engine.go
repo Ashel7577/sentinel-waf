@@ -157,7 +157,12 @@ func (e *Engine) inspectInput(in Input, rs *RuleSet, norm string) []Finding {
 	// Payloads wrapped in Base64 get the same analysis once decoded.
 	if a&param == param {
 		if dec, ok := detect.DecodeBase64(in.Value); ok {
-			for _, h := range analyse(a, normalize.Value(dec), dec) {
+			dnorm := normalize.Value(dec)
+			dh := analyse(a, dnorm, dec)
+			if rs != nil {
+				dh = append(dh, rs.Match(Input{Location: in.Location, Name: in.Name, Value: dec}, dnorm)...)
+			}
+			for _, h := range dh {
 				h.Msg += " (inside Base64)"
 				hits = append(hits, h)
 			}
